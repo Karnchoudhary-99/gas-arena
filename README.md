@@ -31,8 +31,12 @@ state itself, so nobody has to trust a scoreboard server.
       cross-challenge standings with wins and first-score
       tie-breaks, and a champion decided only once the season ends
       and every challenge has settled
-- [ ] Anti-cheat depth: bytecode-size limits, fresh-deployment
-      requirement, hidden-vector commit/reveal rounds
+- [x] Anti-cheat depth: EIP-170 bytecode-size limit, EIP-1167
+      proxy rejection, DELEGATECALL/CALLCODE opcode scan,
+      codehash pinned in history with `verifySubmissionCode`,
+      gas-cap ceiling at creation
+- [ ] Hidden-vector commit/reveal rounds (fresh-deployment proof
+      is impossible on-chain; codehash pinning substitutes)
 - [ ] Deploy + demo script (local anvil walkthrough)
 - [ ] Self-review checklist + public flip
 
@@ -89,10 +93,24 @@ title as decided once the season has ended and every attached
 challenge has finalized. See [docs/seasons.md](docs/seasons.md)
 for the full spec.
 
+## Anti-cheat
+
+Before any vector runs, a solution must pass the bytecode gate:
+a real contract, at most 24,576 bytes, not an EIP-1167 minimal
+proxy, and no DELEGATECALL/CALLCODE anywhere in its code (the scan
+skips PUSH data and the Solidity metadata trailer, so honest
+compiled solutions are never false-rejected). Every submission
+pins the solution's codehash in history, and
+`verifySubmissionCode` tells anyone whether that address still
+holds the code that scored. `inspectSolution` reports the whole
+gate in one call. See [docs/anti-cheat.md](docs/anti-cheat.md) for
+the full spec and its honest limits (CALL to precompiles stays
+legal, public vectors can be overfit until hidden rounds land).
+
 ## Try it
 
 ```bash
 forge test                  # unit + fuzz tests
 forge build                 # compile
-forge script script/Demo.s.sol   # naive vs optimized, scored live, prizes + season settled
+forge script script/Demo.s.sol   # naive vs optimized, prizes + season settled, proxy rejected
 ```
