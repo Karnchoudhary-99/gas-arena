@@ -247,4 +247,30 @@ contract AntiCheatTest is Test {
         vm.expectRevert(abi.encodeWithSelector(Arena.GasCapTooLarge.selector, cap));
         arena.createChallenge("Too much", inputs, expected, cap, block.timestamp + 1 days, 0, new uint16[](0));
     }
+
+    /// @dev Reference walk in plain Solidity; the arena's assembly
+    ///   scan must agree on arbitrary bytecode.
+    function _referenceForbidden(bytes memory code) internal pure returns (uint8) {
+        uint256 end = code.length;
+        if (end > 2) {
+            uint256 metaLength = (uint256(uint8(code[end - 2])) << 8) | uint256(uint8(code[end - 1]));
+            if (metaLength > 0 && metaLength + 2 < end) {
+                bytes1 first = code[end - metaLength - 2];
+                if (first == 0xa1 || first == 0xa2 || first == 0xa3) end = end - metaLength - 2;
+            }
+        }
+        uint256 i = 0;
+        while (i < end) {
+            uint8 opcode = uint8(code[i]);
+            if (opcode == 0xf4 || opcode == 0xf2) return opcode;
+            i += (opcode >= 0x60 && opcode <= 0x7f) ? 1 + (opcode - 0x5f) : 1;
+        }
+        return 0;
+    }
+
+    function testFuzzOpcodeScanMatchesReference(bytes calldata raw) public {
+        vm.assume(raw.length > 0 && raw.length <= 512);
+        address solution = _etch(raw);
+        assertEq(arena.forbiddenOpcode(solution), _referenceForbidden(raw));
+    }
 }
