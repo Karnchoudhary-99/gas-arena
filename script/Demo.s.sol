@@ -6,9 +6,10 @@ import {Arena} from "../src/Arena.sol";
 import {SumArrayNaive, SumArrayOptimized} from "../src/examples/SumArray.sol";
 
 /// @notice Local walkthrough: deploy the arena, register the SumArray
-///   challenge, submit the naive and the golfed solution, and print
-///   both scores. Simulation only unless run with --broadcast against
-///   a local anvil:
+///   challenge, have two players submit the naive and the golfed
+///   solution, and print both scores plus the leaderboard and history
+///   the arena recorded. Simulation only (it pranks the two players),
+///   so run it without --broadcast:
 ///     forge script script/Demo.s.sol
 contract Demo is Script {
     function run() external {
@@ -36,12 +37,32 @@ contract Demo is Script {
 
         uint256 challengeId =
             arena.createChallenge("Sum the array", inputs, expected, 200_000, block.timestamp + 1 days);
+        address alice = makeAddr("alice");
+        address bob = makeAddr("bob");
+        vm.prank(alice);
         uint256 naiveScore = arena.submit(challengeId, address(naive));
+        vm.prank(bob);
         uint256 optimizedScore = arena.submit(challengeId, address(optimized));
+        // Alice answers with the golfed solution too, tying bob's
+        // score later — the board keeps bob first (earliest best).
+        vm.prank(alice);
+        arena.submit(challengeId, address(optimized));
 
         console.log("challenge", challengeId);
         console.log("naive score    ", naiveScore);
         console.log("optimized score", optimizedScore);
         console.log("gas saved      ", naiveScore - optimizedScore);
+        console.log("players", arena.playerCount(challengeId));
+        console.log("submissions in history", arena.historyCount(challengeId));
+
+        (address[] memory players, uint256[] memory scores) = arena.leaderboard(challengeId, 0, 10);
+        for (uint256 i = 0; i < players.length; ++i) {
+            console.log("rank", i + 1);
+            console.log("  player", players[i]);
+            console.log("  score ", scores[i]);
+        }
+        (uint256 aliceRank,, uint256 aliceGap) = arena.rankOf(challengeId, alice);
+        console.log("alice rank", aliceRank);
+        console.log("alice gap to leader", aliceGap);
     }
 }
