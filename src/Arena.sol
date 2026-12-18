@@ -512,6 +512,54 @@ contract Arena {
         return (s.creator, s.title, s.endsAt, s.challengeIds.length, s.players.length);
     }
 
+    /// @notice Attach one of your challenges to one of your seasons.
+    /// @dev Both must be yours: a season is its creator's series,
+    ///   and nobody can draft someone else's challenge into it (or
+    ///   someone else's season around their challenge). Attachment
+    ///   closes once anyone has scored — players must know the
+    ///   championship stakes before they enter, never after — and
+    ///   the challenge deadline must fall inside the season window
+    ///   so the series always settles before the season ends. A
+    ///   challenge belongs to at most one season, forever.
+    function attachToSeason(uint256 seasonId, uint256 challengeId) external {
+        Season storage s = _season(seasonId);
+        Challenge storage c = _challenge(challengeId);
+        if (msg.sender != s.creator) revert NotSeasonCreator(seasonId);
+        if (msg.sender != c.creator) revert NotChallengeCreator(challengeId);
+        if (block.timestamp > s.endsAt) revert SeasonEnded(seasonId);
+        if (c.inSeason) revert ChallengeAlreadyInSeason(challengeId);
+        if (c.submissions > 0) revert ChallengeHasSubmissions(challengeId);
+        if (c.deadline > s.endsAt) revert DeadlineAfterSeasonEnd(challengeId);
+        if (s.challengeIds.length >= MAX_SEASON_CHALLENGES) revert SeasonFull(seasonId);
+
+        c.inSeason = true;
+        c.seasonId = seasonId;
+        s.challengeIds.push(challengeId);
+        emit ChallengeAttachedToSeason(seasonId, challengeId);
+    }
+
+    /// @notice Which season a challenge belongs to, if any.
+    ///   `seasonId` is meaningful only when `inSeason` is true.
+    function seasonOfChallenge(uint256 challengeId) external view returns (bool inSeason, uint256 seasonId) {
+        Challenge storage c = _challenge(challengeId);
+        return (c.inSeason, c.seasonId);
+    }
+
+    /// @notice A season's challenges in attach order, paged like
+    ///   {getPlayers}: empty page past the end, limit clamped.
+    function getSeasonChallenges(uint256 seasonId, uint256 offset, uint256 limit)
+        external
+        view
+        returns (uint256[] memory page)
+    {
+        uint256[] storage ids = _season(seasonId).challengeIds;
+        uint256 count = _pageSize(ids.length, offset, limit);
+        page = new uint256[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            page[i] = ids[offset + i];
+        }
+    }
+
     /// @dev One measured `staticcall`. The returndata size is checked
     ///   before copying so a solution returning megabytes cannot make
     ///   the arena pay unbounded copy gas beyond the vector's cap.
