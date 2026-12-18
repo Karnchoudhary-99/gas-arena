@@ -237,4 +237,46 @@ contract SeasonsTest is Test {
             assertGt(arena.pointsForRank(rank), arena.pointsForRank(rank + 1));
         }
     }
+
+    function testSeasonPlayerRegistry() public {
+        (uint256 seasonId, uint256 challengeId) = _seasonChallenge();
+        uint256 second = _challenge(block.timestamp + 2 days);
+        arena.attachToSeason(seasonId, second);
+
+        assertEq(arena.seasonPlayerCount(seasonId), 0);
+        vm.prank(alice);
+        arena.submit(challengeId, address(naive));
+        vm.prank(bob);
+        arena.submit(challengeId, address(optimized));
+        // Improvements and other season challenges never re-register.
+        vm.prank(alice);
+        arena.submit(challengeId, address(optimized));
+        vm.prank(alice);
+        arena.submit(second, address(naive));
+        vm.prank(carol);
+        arena.submit(second, address(slow));
+
+        assertEq(arena.seasonPlayerCount(seasonId), 3);
+        (,,,, uint256 players) = arena.getSeason(seasonId);
+        assertEq(players, 3);
+        address[] memory page = arena.getSeasonPlayers(seasonId, 0, 10);
+        assertEq(page.length, 3);
+        assertEq(page[0], alice);
+        assertEq(page[1], bob);
+        assertEq(page[2], carol);
+        assertEq(arena.getSeasonPlayers(seasonId, 3, 10).length, 0);
+
+        // A challenge outside the season registers nobody anywhere.
+        uint256 outside = _challenge(block.timestamp + 1 days);
+        vm.prank(dave);
+        arena.submit(outside, address(naive));
+        assertEq(arena.seasonPlayerCount(seasonId), 3);
+    }
+
+    function testSeasonPlayerViewsUnknownSeason() public {
+        vm.expectRevert(abi.encodeWithSelector(Arena.UnknownSeason.selector, 7));
+        arena.seasonPlayerCount(7);
+        vm.expectRevert(abi.encodeWithSelector(Arena.UnknownSeason.selector, 7));
+        arena.getSeasonPlayers(7, 0, 10);
+    }
 }
