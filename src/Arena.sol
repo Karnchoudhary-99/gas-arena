@@ -620,6 +620,100 @@ contract Arena {
         }
     }
 
+    /// @notice Season standings: players ranked by championship
+    ///   points, most first. Ties break toward more challenge wins,
+    ///   then toward whoever scored in the season first — a total
+    ///   order, so the board is identical for every reader. Paged
+    ///   like {getPlayers}; offset 0 with a small limit is top-N.
+    ///   Players who have scored but earned no points yet are on
+    ///   the board too, below everyone with points.
+    /// @dev Sorting happens in memory inside this view, exactly
+    ///   like {leaderboard}: `submit` and `finalize` stay O(1) in
+    ///   the player count and the sort cost falls on the reader.
+    function seasonStandings(uint256 seasonId, uint256 offset, uint256 limit)
+        external
+        view
+        returns (address[] memory players, uint256[] memory points, uint256[] memory wins)
+    {
+        Season storage s = _season(seasonId);
+        uint256 total = s.players.length;
+        uint256 count = _pageSize(total, offset, limit);
+        players = new address[](count);
+        points = new uint256[](count);
+        wins = new uint256[](count);
+        if (count == 0) return (players, points, wins);
+
+        (address[] memory ranked, uint256[] memory rankedPoints, uint256[] memory rankedWins) =
+            _seasonRanked(seasonId, s);
+        for (uint256 i = 0; i < count; ++i) {
+            players[i] = ranked[offset + i];
+            points[i] = rankedPoints[offset + i];
+            wins[i] = rankedWins[offset + i];
+        }
+    }
+
+    /// @dev Every season player in standings order. Insertion sort
+    ///   over parallel arrays, carrying each player's registry
+    ///   index for the final tie-break.
+    function _seasonRanked(uint256 seasonId, Season storage s)
+        internal
+        view
+        returns (address[] memory ranked, uint256[] memory rankedPoints, uint256[] memory rankedWins)
+    {
+        uint256 total = s.players.length;
+        ranked = new address[](total);
+        rankedPoints = new uint256[](total);
+        rankedWins = new uint256[](total);
+        uint256[] memory rankedIndex = new uint256[](total);
+        for (uint256 i = 0; i < total; ++i) {
+            address player = s.players[i];
+            ranked[i] = player;
+            rankedPoints[i] = seasonPointsOf[seasonId][player];
+            rankedWins[i] = seasonWinsOf[seasonId][player];
+            rankedIndex[i] = i;
+        }
+        for (uint256 i = 1; i < total; ++i) {
+            address player = ranked[i];
+            uint256 points = rankedPoints[i];
+            uint256 wins = rankedWins[i];
+            uint256 index = rankedIndex[i];
+            uint256 j = i;
+            while (
+                j > 0
+                    && _seasonRanksBefore(
+                        points, wins, index, rankedPoints[j - 1], rankedWins[j - 1], rankedIndex[j - 1]
+                    )
+            ) {
+                ranked[j] = ranked[j - 1];
+                rankedPoints[j] = rankedPoints[j - 1];
+                rankedWins[j] = rankedWins[j - 1];
+                rankedIndex[j] = rankedIndex[j - 1];
+                --j;
+            }
+            ranked[j] = player;
+            rankedPoints[j] = points;
+            rankedWins[j] = wins;
+            rankedIndex[j] = index;
+        }
+    }
+
+    /// @dev Strict standings order: more points first, more wins
+    ///   breaks a points tie, earlier registry position breaks a
+    ///   wins tie. Registry positions are unique per season, so no
+    ///   two players ever compare equal.
+    function _seasonRanksBefore(
+        uint256 pointsA,
+        uint256 winsA,
+        uint256 indexA,
+        uint256 pointsB,
+        uint256 winsB,
+        uint256 indexB
+    ) internal pure returns (bool) {
+        if (pointsA != pointsB) return pointsA > pointsB;
+        if (winsA != winsB) return winsA > winsB;
+        return indexA < indexB;
+    }
+
     /// @notice Which season a challenge belongs to, if any.
     ///   `seasonId` is meaningful only when `inSeason` is true.
     function seasonOfChallenge(uint256 challengeId) external view returns (bool inSeason, uint256 seasonId) {
