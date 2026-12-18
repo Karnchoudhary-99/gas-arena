@@ -86,4 +86,59 @@ contract LeaderboardTest is Test {
         vm.expectRevert(abi.encodeWithSelector(Arena.UnknownChallenge.selector, 99));
         arena.getPlayers(99, 0, 10);
     }
+
+    function testHistoryRecordsEveryScoredSubmission() public {
+        uint256 aliceNaive = _submitAs(alice, address(naive));
+        vm.warp(block.timestamp + 1 hours);
+        uint256 bobOptimized = _submitAs(bob, address(optimized));
+        uint256 aliceWorse = _submitAs(alice, address(naive));
+
+        assertEq(arena.historyCount(challengeId), 3);
+        (,,,,,,, uint256 submissions) = arena.getChallenge(challengeId);
+        assertEq(submissions, 3);
+
+        Arena.Submission memory first = arena.getSubmission(challengeId, 0);
+        assertEq(first.player, alice);
+        assertEq(first.solution, address(naive));
+        assertEq(first.score, aliceNaive);
+        assertTrue(first.personalBest);
+        assertTrue(first.newLeader);
+
+        Arena.Submission memory second = arena.getSubmission(challengeId, 1);
+        assertEq(second.player, bob);
+        assertEq(second.score, bobOptimized);
+        assertEq(second.timestamp, uint64(block.timestamp));
+        assertTrue(second.personalBest);
+        assertTrue(second.newLeader);
+
+        // A worse resubmission is recorded honestly: neither a
+        // personal best nor a new leader, and bestOf is untouched.
+        Arena.Submission memory third = arena.getSubmission(challengeId, 2);
+        assertEq(third.score, aliceWorse);
+        assertFalse(third.personalBest);
+        assertFalse(third.newLeader);
+        assertEq(arena.bestOf(challengeId, alice), aliceNaive);
+    }
+
+    function testGetHistoryPaging() public {
+        _submitAs(alice, address(naive));
+        _submitAs(bob, address(naive));
+        _submitAs(carol, address(optimized));
+
+        Arena.Submission[] memory page = arena.getHistory(challengeId, 1, 10);
+        assertEq(page.length, 2);
+        assertEq(page[0].player, bob);
+        assertEq(page[1].player, carol);
+        assertEq(arena.getHistory(challengeId, 3, 10).length, 0);
+        assertEq(arena.getHistory(challengeId, 0, 0).length, 0);
+    }
+
+    function testHistoryViewsRejectUnknownChallenge() public {
+        vm.expectRevert(abi.encodeWithSelector(Arena.UnknownChallenge.selector, 99));
+        arena.historyCount(99);
+        vm.expectRevert(abi.encodeWithSelector(Arena.UnknownChallenge.selector, 99));
+        arena.getHistory(99, 0, 10);
+        vm.expectRevert(abi.encodeWithSelector(Arena.UnknownChallenge.selector, 99));
+        arena.getSubmission(99, 0);
+    }
 }
