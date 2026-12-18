@@ -35,6 +35,13 @@ contract Arena {
     uint256 public constant MAX_SEASON_CHALLENGES = 64;
     /// @notice Deepest finishing rank that earns season points.
     uint256 public constant MAX_POINTS_RANK = 10;
+    /// @notice Largest per-vector gas cap a creator may set.
+    ///   Without a ceiling a challenge could demand more gas per
+    ///   vector than a block holds, making every submission
+    ///   impossible while still collecting sponsor top-ups. 5M
+    ///   per vector stays inside any realistic block budget for
+    ///   honest challenges (the demo needs 200k).
+    uint256 public constant MAX_GAS_CAP_PER_VECTOR = 5_000_000;
     /// @notice Largest solution bytecode the arena will score: the
     ///   EIP-170 contract-size limit. A bigger "solution" could only
     ///   exist via test cheatcodes or a chain without EIP-170, and
@@ -182,6 +189,7 @@ contract Arena {
     error VectorLengthMismatch();
     error InputTooLarge(uint256 vector);
     error ZeroGasCap();
+    error GasCapTooLarge(uint256 gasCapPerVector);
     error DeadlineInPast();
     error UnknownChallenge(uint256 challengeId);
     error ChallengeClosed(uint256 challengeId);
@@ -398,6 +406,7 @@ contract Arena {
         if (inputs.length > MAX_VECTORS) revert TooManyVectors();
         if (inputs.length != expectedReturnHashes.length) revert VectorLengthMismatch();
         if (gasCapPerVector == 0) revert ZeroGasCap();
+        if (gasCapPerVector > MAX_GAS_CAP_PER_VECTOR) revert GasCapTooLarge(gasCapPerVector);
         if (deadline <= block.timestamp) revert DeadlineInPast();
         for (uint256 i = 0; i < inputs.length; ++i) {
             if (inputs[i].length > MAX_INPUT_BYTES) revert InputTooLarge(i);
