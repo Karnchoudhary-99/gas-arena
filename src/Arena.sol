@@ -29,6 +29,12 @@ contract Arena {
     uint256 public constant MAX_PRIZE_RANKS = 10;
     /// @notice Basis-point denominator for prize shares (10000 = 100%).
     uint256 public constant BPS = 10_000;
+    /// @notice Most challenges one season may hold. Standings and
+    ///   finalization walk season state, so the bound keeps every
+    ///   season operation's cost predictable forever.
+    uint256 public constant MAX_SEASON_CHALLENGES = 64;
+    /// @notice Deepest finishing rank that earns season points.
+    uint256 public constant MAX_POINTS_RANK = 10;
 
     struct Challenge {
         address creator;
@@ -65,6 +71,29 @@ contract Arena {
         /// @notice True once the pool has been split into claimable
         ///   balances; finalization happens exactly once.
         bool finalized;
+        /// @notice Season this challenge belongs to, meaningful only
+        ///   when `inSeason` is true (season ids start at 0, so the
+        ///   flag is what separates "season 0" from "no season").
+        uint256 seasonId;
+        bool inSeason;
+    }
+
+    /// @notice A season: a creator's series of challenges whose
+    ///   finishers earn championship points, so a player who is
+    ///   consistently near the top outranks a one-challenge winner.
+    struct Season {
+        address creator;
+        string title;
+        /// @notice Unix time the season ends. Every attached
+        ///   challenge must have its deadline at or before this, so
+        ///   the whole series settles inside the season window.
+        uint256 endsAt;
+        /// @dev Attached challenges in attach order.
+        uint256[] challengeIds;
+        /// @dev Every player who has scored in a season challenge,
+        ///   in first-score order. Standings sort a copy in memory;
+        ///   the stored order is the final tie-break.
+        address[] players;
     }
 
     /// @notice One scored submission, kept forever so a challenge's
@@ -81,6 +110,7 @@ contract Arena {
     }
 
     Challenge[] private _challenges;
+    Season[] private _seasons;
 
     /// @notice Best (lowest) score per challenge per player; 0 = none.
     mapping(uint256 challengeId => mapping(address player => uint256 score)) public bestOf;
@@ -94,6 +124,19 @@ contract Arena {
     ///   zeroed by {claimPrize} before any transfer.
     mapping(uint256 challengeId => mapping(address player => uint256 amount)) public claimableOf;
 
+    /// @notice Championship points per season per player, awarded
+    ///   when a season challenge finalizes (see {pointsForRank}).
+    mapping(uint256 seasonId => mapping(address player => uint256 points)) public seasonPointsOf;
+
+    /// @notice Challenge wins (rank 1 finishes) per season per
+    ///   player; the first standings tie-break after points.
+    mapping(uint256 seasonId => mapping(address player => uint256 wins)) public seasonWinsOf;
+
+    /// @dev 1-based position in the season's player registry;
+    ///   0 = never scored in this season. Doubles as the seen-check
+    ///   when registering and the last standings tie-break.
+    mapping(uint256 seasonId => mapping(address player => uint256 indexPlusOne)) private _seasonPlayerIndex;
+
     /// @dev Reentrancy mutex for {claimPrize}, the arena's only
     ///   outbound transfer. Claimable is also zeroed before paying,
     ///   so the guard is defence in depth, not the only line.
@@ -105,6 +148,11 @@ contract Arena {
     event PrizeAdded(uint256 indexed challengeId, address indexed sponsor, uint256 amount, uint256 prizePool);
     event ChallengeFinalized(uint256 indexed challengeId, uint256 prizePool, uint256 paidRanks);
     event PrizeClaimed(uint256 indexed challengeId, address indexed player, uint256 amount);
+    event SeasonCreated(uint256 indexed seasonId, address indexed creator, string title, uint256 endsAt);
+    event ChallengeAttachedToSeason(uint256 indexed seasonId, uint256 indexed challengeId);
+    event SeasonPointsAwarded(
+        uint256 indexed seasonId, uint256 indexed challengeId, address indexed player, uint256 rank, uint256 points
+    );
     event SubmissionScored(
         uint256 indexed challengeId,
         address indexed player,
@@ -137,6 +185,15 @@ contract Arena {
     error NothingToClaim(uint256 challengeId);
     error TransferFailed();
     error ReentrantClaim();
+    error UnknownSeason(uint256 seasonId);
+    error SeasonEndInPast();
+    error SeasonEnded(uint256 seasonId);
+    error SeasonFull(uint256 seasonId);
+    error NotSeasonCreator(uint256 seasonId);
+    error NotChallengeCreator(uint256 challengeId);
+    error ChallengeAlreadyInSeason(uint256 challengeId);
+    error ChallengeHasSubmissions(uint256 challengeId);
+    error DeadlineAfterSeasonEnd(uint256 challengeId);
 
     /// @notice The hash a creator registers for a vector whose correct
     ///   output is `output`: the arena hashes the raw returndata of
@@ -283,6 +340,12 @@ contract Arena {
             // zero reliably means "not registered yet".
             c.players.push(msg.sender);
         }
+        if (previousBest == 0 && c.inSeason) {
+            // First score in this season: join its player registry,
+            // so standings include everyone who showed up — even a
+            // player who never reaches the points ranks.
+            _registerSeasonPlayer(c.seasonId, msg.sender);
+        }
         bool personalBest = previousBest == 0 || score < previousBest;
         if (personalBest) {
             bestOf[challengeId][msg.sender] = score;
@@ -359,7 +422,11 @@ contract Arena {
     ///   players under a 50/30/20 split take 62.5/37.5), so the
     ///   whole pool is always paid to the people who showed up.
     ///   Integer-division dust goes to rank 1, so claimable always
-    ///   sums to the pool to the wei. With no players at all the
+    ///   sums to the pool to the wei. If the challenge belongs to a
+    ///   season, championship points land in the same call (see
+    ///   {_awardSeasonPoints}) — one settlement moment for prizes
+    ///   and standings alike, and the once-only flag above is what
+    ///   makes double-awarding impossible. With no players at all the
     ///   pool is claimable by the creator — entry fees cannot exist
     ///   without a scored submission, so this only ever returns
     ///   seed and sponsor money, which sponsors accept by topping
@@ -393,7 +460,26 @@ contract Arena {
         // Dust from the divisions above: rank 1 takes the remainder
         // so no wei is stranded in the arena.
         if (assigned < pool) claimableOf[challengeId][ranked[0]] += pool - assigned;
+        if (c.inSeason) _awardSeasonPoints(c.seasonId, challengeId, ranked);
         emit ChallengeFinalized(challengeId, pool, paidRanks);
+    }
+
+    /// @dev Award championship points for a finalized season
+    ///   challenge: the top {MAX_POINTS_RANK} finishers in final
+    ///   leaderboard order earn {pointsForRank}, rank 1 also counts
+    ///   a win. Called only from {finalize}, whose once-only flag
+    ///   guarantees a challenge can never award twice. Points are
+    ///   awarded whether or not the challenge carried a prize pool
+    ///   — a free challenge is worth the same championship points
+    ///   as a paid one.
+    function _awardSeasonPoints(uint256 seasonId, uint256 challengeId, address[] memory ranked) internal {
+        uint256 scoring = ranked.length < MAX_POINTS_RANK ? ranked.length : MAX_POINTS_RANK;
+        for (uint256 i = 0; i < scoring; ++i) {
+            uint256 points = pointsForRank(i + 1);
+            seasonPointsOf[seasonId][ranked[i]] += points;
+            if (i == 0) seasonWinsOf[seasonId][ranked[i]] += 1;
+            emit SeasonPointsAwarded(seasonId, challengeId, ranked[i], i + 1, points);
+        }
     }
 
     /// @notice Withdraw your prize for a finalized challenge.
@@ -413,6 +499,303 @@ contract Arena {
         _claimLock = false;
         if (!ok) revert TransferFailed();
         emit PrizeClaimed(challengeId, msg.sender, amount);
+    }
+
+    /// @notice Open a season: a named series of your challenges
+    ///   whose finishers earn championship points (see
+    ///   {pointsForRank}). Attach challenges with {attachToSeason}
+    ///   before anyone scores on them; points land when each
+    ///   challenge finalizes, at the same settlement moment as its
+    ///   prizes, so standings never move on provisional scores.
+    /// @param title Human-readable season name.
+    /// @param endsAt Unix time the season ends; attached challenges
+    ///   must have deadlines at or before it.
+    /// @return seasonId The new season's id (sequential from 0).
+    function createSeason(string calldata title, uint256 endsAt) external returns (uint256 seasonId) {
+        uint256 titleBytes = bytes(title).length;
+        if (titleBytes == 0) revert EmptyTitle();
+        if (titleBytes > MAX_TITLE_BYTES) revert TitleTooLong();
+        if (endsAt <= block.timestamp) revert SeasonEndInPast();
+
+        seasonId = _seasons.length;
+        Season storage s = _seasons.push();
+        s.creator = msg.sender;
+        s.title = title;
+        s.endsAt = endsAt;
+        emit SeasonCreated(seasonId, s.creator, s.title, s.endsAt);
+    }
+
+    /// @notice Number of seasons ever created.
+    function seasonCount() external view returns (uint256) {
+        return _seasons.length;
+    }
+
+    /// @notice Season summary: creator, title, end time, and how
+    ///   many challenges and players it holds so far.
+    function getSeason(uint256 seasonId)
+        external
+        view
+        returns (address creator, string memory title, uint256 endsAt, uint256 challenges, uint256 players)
+    {
+        Season storage s = _season(seasonId);
+        return (s.creator, s.title, s.endsAt, s.challengeIds.length, s.players.length);
+    }
+
+    /// @notice Attach one of your challenges to one of your seasons.
+    /// @dev Both must be yours: a season is its creator's series,
+    ///   and nobody can draft someone else's challenge into it (or
+    ///   someone else's season around their challenge). Attachment
+    ///   closes once anyone has scored — players must know the
+    ///   championship stakes before they enter, never after — and
+    ///   the challenge deadline must fall inside the season window
+    ///   so the series always settles before the season ends. A
+    ///   challenge belongs to at most one season, forever.
+    function attachToSeason(uint256 seasonId, uint256 challengeId) external {
+        Season storage s = _season(seasonId);
+        Challenge storage c = _challenge(challengeId);
+        if (msg.sender != s.creator) revert NotSeasonCreator(seasonId);
+        if (msg.sender != c.creator) revert NotChallengeCreator(challengeId);
+        if (block.timestamp > s.endsAt) revert SeasonEnded(seasonId);
+        if (c.inSeason) revert ChallengeAlreadyInSeason(challengeId);
+        if (c.submissions > 0) revert ChallengeHasSubmissions(challengeId);
+        if (c.deadline > s.endsAt) revert DeadlineAfterSeasonEnd(challengeId);
+        if (s.challengeIds.length >= MAX_SEASON_CHALLENGES) revert SeasonFull(seasonId);
+
+        c.inSeason = true;
+        c.seasonId = seasonId;
+        s.challengeIds.push(challengeId);
+        emit ChallengeAttachedToSeason(seasonId, challengeId);
+    }
+
+    /// @notice Championship points for a finishing rank in a season
+    ///   challenge: 25/18/15/12/10/8/6/4/2/1 for ranks 1-10, zero
+    ///   beyond. The steep top rewards winning, the long tail keeps
+    ///   consistent top-10 finishes worth chasing, and a fixed table
+    ///   (not a share of anything) means every season challenge is
+    ///   worth the same — no creator can inflate their series.
+    ///   Rank 0 (never scored) earns nothing.
+    function pointsForRank(uint256 rank) public pure returns (uint256) {
+        if (rank == 1) return 25;
+        if (rank == 2) return 18;
+        if (rank == 3) return 15;
+        if (rank == 4) return 12;
+        if (rank == 5) return 10;
+        if (rank == 6) return 8;
+        if (rank == 7) return 6;
+        if (rank == 8) return 4;
+        if (rank == 9) return 2;
+        if (rank == 10) return 1;
+        return 0;
+    }
+
+    /// @dev Add a player to a season's registry on their first
+    ///   scored submission in any of its challenges. Later scores
+    ///   (same or another challenge) find the index already set and
+    ///   keep the original position — registry order is the final
+    ///   standings tie-break, so it must never move.
+    function _registerSeasonPlayer(uint256 seasonId, address player) internal {
+        if (_seasonPlayerIndex[seasonId][player] != 0) return;
+        Season storage s = _seasons[seasonId];
+        s.players.push(player);
+        _seasonPlayerIndex[seasonId][player] = s.players.length; // 1-based
+    }
+
+    /// @notice How many distinct players have scored in a season.
+    function seasonPlayerCount(uint256 seasonId) external view returns (uint256) {
+        return _season(seasonId).players.length;
+    }
+
+    /// @notice Season players in first-score order, paged like
+    ///   {getPlayers}: empty page past the end, limit clamped.
+    function getSeasonPlayers(uint256 seasonId, uint256 offset, uint256 limit)
+        external
+        view
+        returns (address[] memory page)
+    {
+        address[] storage players = _season(seasonId).players;
+        uint256 count = _pageSize(players.length, offset, limit);
+        page = new address[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            page[i] = players[offset + i];
+        }
+    }
+
+    /// @notice Season standings: players ranked by championship
+    ///   points, most first. Ties break toward more challenge wins,
+    ///   then toward whoever scored in the season first — a total
+    ///   order, so the board is identical for every reader. Paged
+    ///   like {getPlayers}; offset 0 with a small limit is top-N.
+    ///   Players who have scored but earned no points yet are on
+    ///   the board too, below everyone with points.
+    /// @dev Sorting happens in memory inside this view, exactly
+    ///   like {leaderboard}: `submit` and `finalize` stay O(1) in
+    ///   the player count and the sort cost falls on the reader.
+    function seasonStandings(uint256 seasonId, uint256 offset, uint256 limit)
+        external
+        view
+        returns (address[] memory players, uint256[] memory points, uint256[] memory wins)
+    {
+        Season storage s = _season(seasonId);
+        uint256 total = s.players.length;
+        uint256 count = _pageSize(total, offset, limit);
+        players = new address[](count);
+        points = new uint256[](count);
+        wins = new uint256[](count);
+        if (count == 0) return (players, points, wins);
+
+        (address[] memory ranked, uint256[] memory rankedPoints, uint256[] memory rankedWins) =
+            _seasonRanked(seasonId, s);
+        for (uint256 i = 0; i < count; ++i) {
+            players[i] = ranked[offset + i];
+            points[i] = rankedPoints[offset + i];
+            wins[i] = rankedWins[offset + i];
+        }
+    }
+
+    /// @dev Every season player in standings order. Insertion sort
+    ///   over parallel arrays, carrying each player's registry
+    ///   index for the final tie-break.
+    function _seasonRanked(uint256 seasonId, Season storage s)
+        internal
+        view
+        returns (address[] memory ranked, uint256[] memory rankedPoints, uint256[] memory rankedWins)
+    {
+        uint256 total = s.players.length;
+        ranked = new address[](total);
+        rankedPoints = new uint256[](total);
+        rankedWins = new uint256[](total);
+        uint256[] memory rankedIndex = new uint256[](total);
+        for (uint256 i = 0; i < total; ++i) {
+            address player = s.players[i];
+            ranked[i] = player;
+            rankedPoints[i] = seasonPointsOf[seasonId][player];
+            rankedWins[i] = seasonWinsOf[seasonId][player];
+            rankedIndex[i] = i;
+        }
+        for (uint256 i = 1; i < total; ++i) {
+            address player = ranked[i];
+            uint256 points = rankedPoints[i];
+            uint256 wins = rankedWins[i];
+            uint256 index = rankedIndex[i];
+            uint256 j = i;
+            while (
+                j > 0
+                    && _seasonRanksBefore(
+                        points, wins, index, rankedPoints[j - 1], rankedWins[j - 1], rankedIndex[j - 1]
+                    )
+            ) {
+                ranked[j] = ranked[j - 1];
+                rankedPoints[j] = rankedPoints[j - 1];
+                rankedWins[j] = rankedWins[j - 1];
+                rankedIndex[j] = rankedIndex[j - 1];
+                --j;
+            }
+            ranked[j] = player;
+            rankedPoints[j] = points;
+            rankedWins[j] = wins;
+            rankedIndex[j] = index;
+        }
+    }
+
+    /// @dev Strict standings order: more points first, more wins
+    ///   breaks a points tie, earlier registry position breaks a
+    ///   wins tie. Registry positions are unique per season, so no
+    ///   two players ever compare equal.
+    function _seasonRanksBefore(
+        uint256 pointsA,
+        uint256 winsA,
+        uint256 indexA,
+        uint256 pointsB,
+        uint256 winsB,
+        uint256 indexB
+    ) internal pure returns (bool) {
+        if (pointsA != pointsB) return pointsA > pointsB;
+        if (winsA != winsB) return winsA > winsB;
+        return indexA < indexB;
+    }
+
+    /// @notice One player's season standing without reading the
+    ///   whole board: 1-based rank in standings order, their points
+    ///   and wins, and how many points they trail the leader by (0
+    ///   for the leader). A player who has never scored in the
+    ///   season gets rank 0.
+    /// @dev Counts how many players rank strictly before this one,
+    ///   the same O(players) shape as {rankOf} — no sort needed for
+    ///   a single standing.
+    function seasonRankOf(uint256 seasonId, address player)
+        external
+        view
+        returns (uint256 rank, uint256 points, uint256 wins, uint256 gapToLeader)
+    {
+        Season storage s = _season(seasonId);
+        uint256 indexPlusOne = _seasonPlayerIndex[seasonId][player];
+        if (indexPlusOne == 0) return (0, 0, 0, 0);
+        points = seasonPointsOf[seasonId][player];
+        wins = seasonWinsOf[seasonId][player];
+        uint256 leaderPoints;
+        (rank, leaderPoints) = _seasonRankAndLeader(seasonId, s, points, wins, indexPlusOne - 1);
+        gapToLeader = leaderPoints - points;
+    }
+
+    /// @dev The counting loop behind {seasonRankOf}, in its own
+    ///   frame: rank is 1 plus everyone strictly ahead, and the
+    ///   leader's points are the board maximum.
+    function _seasonRankAndLeader(uint256 seasonId, Season storage s, uint256 points, uint256 wins, uint256 index)
+        internal
+        view
+        returns (uint256 rank, uint256 leaderPoints)
+    {
+        rank = 1;
+        leaderPoints = points;
+        for (uint256 i = 0; i < s.players.length; ++i) {
+            if (i == index) continue;
+            address other = s.players[i];
+            uint256 otherPoints = seasonPointsOf[seasonId][other];
+            if (otherPoints > leaderPoints) leaderPoints = otherPoints;
+            if (_seasonRanksBefore(otherPoints, seasonWinsOf[seasonId][other], i, points, wins, index)) {
+                ++rank;
+            }
+        }
+    }
+
+    /// @notice The season champion: standings leader once the title
+    ///   is actually decided. `decided` is true only after the
+    ///   season has ended AND every attached challenge has been
+    ///   finalized — until then an unfinalized challenge can still
+    ///   move the board, so the leader is provisional and clients
+    ///   must not crown anyone. A decided season nobody scored in
+    ///   has champion `address(0)`.
+    function seasonChampion(uint256 seasonId) external view returns (address champion, uint256 points, bool decided) {
+        Season storage s = _season(seasonId);
+        decided = block.timestamp > s.endsAt;
+        for (uint256 i = 0; decided && i < s.challengeIds.length; ++i) {
+            if (!_challenges[s.challengeIds[i]].finalized) decided = false;
+        }
+        if (s.players.length == 0) return (address(0), 0, decided);
+        (address[] memory ranked, uint256[] memory rankedPoints,) = _seasonRanked(seasonId, s);
+        return (ranked[0], rankedPoints[0], decided);
+    }
+
+    /// @notice Which season a challenge belongs to, if any.
+    ///   `seasonId` is meaningful only when `inSeason` is true.
+    function seasonOfChallenge(uint256 challengeId) external view returns (bool inSeason, uint256 seasonId) {
+        Challenge storage c = _challenge(challengeId);
+        return (c.inSeason, c.seasonId);
+    }
+
+    /// @notice A season's challenges in attach order, paged like
+    ///   {getPlayers}: empty page past the end, limit clamped.
+    function getSeasonChallenges(uint256 seasonId, uint256 offset, uint256 limit)
+        external
+        view
+        returns (uint256[] memory page)
+    {
+        uint256[] storage ids = _season(seasonId).challengeIds;
+        uint256 count = _pageSize(ids.length, offset, limit);
+        page = new uint256[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            page[i] = ids[offset + i];
+        }
     }
 
     /// @dev One measured `staticcall`. The returndata size is checked
@@ -644,5 +1027,12 @@ contract Arena {
     function _challenge(uint256 challengeId) internal view returns (Challenge storage c) {
         if (challengeId >= _challenges.length) revert UnknownChallenge(challengeId);
         c = _challenges[challengeId];
+    }
+
+    /// @dev Storage pointer to a season, reverting for unknown ids
+    ///   so every entry point reports them the same way.
+    function _season(uint256 seasonId) internal view returns (Season storage s) {
+        if (seasonId >= _seasons.length) revert UnknownSeason(seasonId);
+        s = _seasons[seasonId];
     }
 }

@@ -5,11 +5,13 @@ import {Script, console} from "forge-std/Script.sol";
 import {Arena} from "../src/Arena.sol";
 import {SumArrayNaive, SumArrayOptimized} from "../src/examples/SumArray.sol";
 
-/// @notice Local walkthrough: deploy the arena, register the SumArray
-///   challenge with a seeded prize pool and an entry fee, have two
-///   players submit the naive and the golfed solution, print both
-///   scores plus the leaderboard and history the arena recorded,
-///   then warp past the deadline, finalize the split and claim.
+/// @notice Local walkthrough: deploy the arena, open a season,
+///   register the SumArray challenge inside it with a seeded prize
+///   pool and an entry fee, have two players submit the naive and
+///   the golfed solution, print both scores plus the leaderboard
+///   and history the arena recorded, then warp past the deadline,
+///   finalize the split and the season points, claim, and crown
+///   the champion once the season window closes.
 ///   Simulation only (it pranks the two players), so run it without
 ///   --broadcast:
 ///     forge script script/Demo.s.sol
@@ -19,7 +21,7 @@ contract Demo is Script {
         SumArrayNaive naive = new SumArrayNaive();
         SumArrayOptimized optimized = new SumArrayOptimized();
 
-        uint256 challengeId = _createChallenge(arena);
+        (uint256 challengeId, uint256 seasonId) = _createChallenge(arena);
         address alice = makeAddr("alice");
         address bob = makeAddr("bob");
         vm.deal(alice, 1 ether);
@@ -41,13 +43,13 @@ contract Demo is Script {
         console.log("submissions in history", arena.historyCount(challengeId));
 
         _printBoard(arena, challengeId, alice);
-        _settlePrizes(arena, challengeId, alice, bob);
+        _settlePrizes(arena, challengeId, seasonId, alice, bob);
     }
 
     /// @dev Separate frame: vectors, shares and the seeded creation
     ///   together push run() past the stack limit. 1 ether seed,
-    ///   0.1 ether entry fee, 70/30 split.
-    function _createChallenge(Arena arena) internal returns (uint256 challengeId) {
+    ///   0.1 ether entry fee, 70/30 split, inside a two-day season.
+    function _createChallenge(Arena arena) internal returns (uint256 challengeId, uint256 seasonId) {
         uint256[] memory small = new uint256[](3);
         small[0] = 1;
         small[1] = 2;
@@ -72,17 +74,20 @@ contract Demo is Script {
         shares[1] = 3000;
         address creator = makeAddr("creator");
         vm.deal(creator, 10 ether);
-        vm.prank(creator);
+        vm.startPrank(creator);
+        seasonId = arena.createSeason("Season 1", block.timestamp + 2 days);
         challengeId = arena.createChallenge{value: 1 ether}(
             "Sum the array", inputs, expected, 200_000, block.timestamp + 1 days, 0.1 ether, shares
         );
-        return challengeId;
+        arena.attachToSeason(seasonId, challengeId);
+        vm.stopPrank();
+        return (challengeId, seasonId);
     }
 
     /// @dev Deadline passes, anyone finalizes, winners pull. Bob
     ///   leads on the earliest-best tie-break, so the 1.2 ether pool
     ///   (seed + two entry fees) splits 0.84 to bob, 0.36 to alice.
-    function _settlePrizes(Arena arena, uint256 challengeId, address alice, address bob) internal {
+    function _settlePrizes(Arena arena, uint256 challengeId, uint256 seasonId, address alice, address bob) internal {
         (, uint256 pool,,) = arena.getPrizeInfo(challengeId);
         console.log("prize pool (wei)", pool);
         vm.warp(block.timestamp + 1 days + 1);
@@ -96,6 +101,28 @@ contract Demo is Script {
         console.log("bob balance (wei)  ", bob.balance);
         console.log("alice balance (wei)", alice.balance);
         console.log("arena balance (wei)", address(arena).balance);
+        _printSeason(arena, seasonId);
+    }
+
+    /// @dev Finalization awarded season points with the prizes:
+    ///   bob 25 for the win, alice 18 for second. The champion is
+    ///   provisional until the season window itself closes.
+    function _printSeason(Arena arena, uint256 seasonId) internal {
+        (address[] memory players, uint256[] memory points, uint256[] memory wins) =
+            arena.seasonStandings(seasonId, 0, 10);
+        for (uint256 i = 0; i < players.length; ++i) {
+            console.log("season rank", i + 1);
+            console.log("  player", players[i]);
+            console.log("  points", points[i]);
+            console.log("  wins", wins[i]);
+        }
+        (address champion,, bool decided) = arena.seasonChampion(seasonId);
+        console.log("champion (provisional)", champion);
+        console.log("decided", decided);
+        vm.warp(block.timestamp + 2 days);
+        (champion,, decided) = arena.seasonChampion(seasonId);
+        console.log("champion (final)", champion);
+        console.log("decided", decided);
     }
 
     /// @dev Separate frame: run() already holds enough locals that
