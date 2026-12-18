@@ -607,4 +607,37 @@ contract SeasonsTest is Test {
         vm.expectRevert(abi.encodeWithSelector(Arena.UnknownSeason.selector, 42));
         arena.seasonChampion(42);
     }
+
+    /// @dev Any field size: standings come out sorted, the points
+    ///   handed out sum to exactly the table for the scoring ranks,
+    ///   and every player's rankOf agrees with their board position.
+    function testFuzzStandingsSortedAndPointsConserved(uint256 playerCount) public {
+        playerCount = bound(playerCount, 1, 14);
+        (uint256 seasonId, uint256 challengeId) = _seasonChallenge();
+        for (uint256 i = 0; i < playerCount; ++i) {
+            vm.prank(address(uint160(0xA000 + i)));
+            arena.submit(challengeId, address(naive));
+        }
+        vm.warp(block.timestamp + 1 days + 1);
+        arena.finalize(challengeId);
+
+        (address[] memory players, uint256[] memory points,) = arena.seasonStandings(seasonId, 0, 100);
+        assertEq(players.length, playerCount);
+        uint256 expectedTotal = 0;
+        uint256 scoring = playerCount < 10 ? playerCount : 10;
+        for (uint256 rank = 1; rank <= scoring; ++rank) {
+            expectedTotal += arena.pointsForRank(rank);
+        }
+        uint256 total = 0;
+        for (uint256 i = 0; i < players.length; ++i) {
+            total += points[i];
+            if (i > 0) assertGe(points[i - 1], points[i]);
+            (uint256 rank,,,) = arena.seasonRankOf(seasonId, players[i]);
+            assertEq(rank, i + 1);
+        }
+        assertEq(total, expectedTotal);
+        (address champion,, bool decided) = arena.seasonChampion(seasonId);
+        assertEq(champion, players[0]);
+        assertFalse(decided); // season window still running
+    }
 }
