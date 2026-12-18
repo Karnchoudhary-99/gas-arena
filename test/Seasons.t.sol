@@ -373,4 +373,121 @@ contract SeasonsTest is Test {
         assertEq(arena.seasonPointsOf(seasonId, alice), 0);
         assertEq(arena.seasonPlayerCount(seasonId), 0);
     }
+
+    function testStandingsOrderAndPaging() public {
+        (uint256 seasonId, uint256 challengeId) = _seasonChallenge();
+        vm.prank(carol);
+        arena.submit(challengeId, address(slow));
+        vm.prank(alice);
+        arena.submit(challengeId, address(naive));
+        vm.prank(bob);
+        arena.submit(challengeId, address(optimized));
+        vm.warp(block.timestamp + 1 days + 1);
+        arena.finalize(challengeId);
+
+        (address[] memory players, uint256[] memory points, uint256[] memory wins) =
+            arena.seasonStandings(seasonId, 0, 10);
+        assertEq(players.length, 3);
+        assertEq(players[0], bob);
+        assertEq(points[0], 25);
+        assertEq(wins[0], 1);
+        assertEq(players[1], alice);
+        assertEq(points[1], 18);
+        assertEq(players[2], carol);
+        assertEq(points[2], 15);
+
+        // Top-N and later pages slice the same order.
+        (address[] memory top,,) = arena.seasonStandings(seasonId, 0, 1);
+        assertEq(top.length, 1);
+        assertEq(top[0], bob);
+        (address[] memory rest,,) = arena.seasonStandings(seasonId, 1, 10);
+        assertEq(rest.length, 2);
+        assertEq(rest[0], alice);
+        (address[] memory empty,,) = arena.seasonStandings(seasonId, 3, 10);
+        assertEq(empty.length, 0);
+    }
+
+    function testStandingsWinsBreakPointsTie() public {
+        (uint256 seasonId, uint256 first) = _seasonChallenge();
+        uint256 second = _challenge(block.timestamp + 2 days);
+        arena.attachToSeason(seasonId, second);
+
+        // bob registers first, so registry order alone would rank
+        // him ahead. Challenge 1: alice wins (25), bob second (18).
+        vm.prank(bob);
+        arena.submit(first, address(naive));
+        vm.prank(alice);
+        arena.submit(first, address(optimized));
+        // Challenge 2: bob third (15), alice sixth (8). Both end on
+        // 33 points; alice's win must break the tie her way.
+        address f1 = makeAddr("f1");
+        address f2 = makeAddr("f2");
+        address f3 = makeAddr("f3");
+        address f4 = makeAddr("f4");
+        vm.prank(f1);
+        arena.submit(second, address(optimized));
+        vm.prank(f2);
+        arena.submit(second, address(optimized));
+        vm.prank(bob);
+        arena.submit(second, address(naive));
+        vm.prank(f3);
+        arena.submit(second, address(naive));
+        vm.prank(f4);
+        arena.submit(second, address(naive));
+        vm.prank(alice);
+        arena.submit(second, address(slow));
+
+        vm.warp(block.timestamp + 2 days + 1);
+        arena.finalize(first);
+        arena.finalize(second);
+        assertEq(arena.seasonPointsOf(seasonId, alice), 33);
+        assertEq(arena.seasonPointsOf(seasonId, bob), 33);
+
+        (address[] memory players,,) = arena.seasonStandings(seasonId, 0, 10);
+        // 33 points beats f1's 25; between the tied pair, alice's
+        // win outranks bob's earlier registration.
+        assertEq(players[0], alice);
+        assertEq(players[1], bob);
+        assertEq(players[2], f1);
+    }
+
+    function testStandingsRegistryBreaksFullTie() public {
+        (uint256 seasonId, uint256 first) = _seasonChallenge();
+        uint256 second = _challenge(block.timestamp + 2 days);
+        arena.attachToSeason(seasonId, second);
+        // Mirror results: 43 points and 1 win each. bob scored in
+        // the season first, so he stands ahead.
+        vm.prank(bob);
+        arena.submit(first, address(optimized));
+        vm.prank(alice);
+        arena.submit(first, address(naive));
+        vm.prank(alice);
+        arena.submit(second, address(optimized));
+        vm.prank(bob);
+        arena.submit(second, address(naive));
+        vm.warp(block.timestamp + 2 days + 1);
+        arena.finalize(first);
+        arena.finalize(second);
+
+        (address[] memory players, uint256[] memory points,) = arena.seasonStandings(seasonId, 0, 10);
+        assertEq(players[0], bob);
+        assertEq(players[1], alice);
+        assertEq(points[0], 43);
+        assertEq(points[1], 43);
+    }
+
+    function testStandingsIncludeZeroPointPlayers() public {
+        (uint256 seasonId, uint256 challengeId) = _seasonChallenge();
+        vm.prank(alice);
+        arena.submit(challengeId, address(optimized));
+        // Scored, but the challenge has not finalized: no points
+        // yet, still on the board.
+        (address[] memory players, uint256[] memory points,) = arena.seasonStandings(seasonId, 0, 10);
+        assertEq(players.length, 1);
+        assertEq(players[0], alice);
+        assertEq(points[0], 0);
+
+        vm.expectRevert(abi.encodeWithSelector(Arena.UnknownSeason.selector, 42));
+        arena.seasonStandings(42, 0, 10);
+    }
 }
