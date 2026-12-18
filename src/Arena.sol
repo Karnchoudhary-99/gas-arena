@@ -64,6 +64,11 @@ contract Arena {
     /// @notice Best (lowest) score per challenge per player; 0 = none.
     mapping(uint256 challengeId => mapping(address player => uint256 score)) public bestOf;
 
+    /// @dev Submission number (1-based) at which each player's current
+    ///   best was set. Leaderboard ties break toward whoever reached
+    ///   the score first, matching the leader rule in {submit}.
+    mapping(uint256 challengeId => mapping(address player => uint256 seq)) private _bestSeq;
+
     event ChallengeCreated(
         uint256 indexed challengeId, address indexed creator, string title, uint256 vectors, uint256 deadline
     );
@@ -168,6 +173,7 @@ contract Arena {
         bool personalBest = previousBest == 0 || score < previousBest;
         if (personalBest) {
             bestOf[challengeId][msg.sender] = score;
+            _bestSeq[challengeId][msg.sender] = c.submissions;
         }
         bool newLeader = c.leader == address(0) || score < c.bestScore;
         if (newLeader) {
@@ -307,6 +313,63 @@ contract Arena {
         for (uint256 i = 0; i < count; ++i) {
             page[i] = history[offset + i];
         }
+    }
+
+    /// @notice The leaderboard: players ranked by best score, lowest
+    ///   first, ties broken by who set their best earliest. Paged
+    ///   like {getPlayers}; `offset` 0 with a small limit is top-N.
+    /// @dev Sorting happens in memory inside this view, so `submit`
+    ///   stays O(1) and the sort cost falls on whoever reads the
+    ///   board (free via eth_call). Insertion sort is O(n^2) in the
+    ///   player count — fine for reading, and the reason this is a
+    ///   view and never called from a state-changing path.
+    function leaderboard(uint256 challengeId, uint256 offset, uint256 limit)
+        external
+        view
+        returns (address[] memory players, uint256[] memory scores)
+    {
+        Challenge storage c = _challenge(challengeId);
+        uint256 total = c.players.length;
+        uint256 count = _pageSize(total, offset, limit);
+        players = new address[](count);
+        scores = new uint256[](count);
+        if (count == 0) return (players, scores);
+
+        address[] memory ranked = new address[](total);
+        uint256[] memory rankedScores = new uint256[](total);
+        uint256[] memory rankedSeqs = new uint256[](total);
+        for (uint256 i = 0; i < total; ++i) {
+            address player = c.players[i];
+            ranked[i] = player;
+            rankedScores[i] = bestOf[challengeId][player];
+            rankedSeqs[i] = _bestSeq[challengeId][player];
+        }
+        for (uint256 i = 1; i < total; ++i) {
+            address player = ranked[i];
+            uint256 score = rankedScores[i];
+            uint256 seq = rankedSeqs[i];
+            uint256 j = i;
+            while (j > 0 && _ranksBefore(score, seq, rankedScores[j - 1], rankedSeqs[j - 1])) {
+                ranked[j] = ranked[j - 1];
+                rankedScores[j] = rankedScores[j - 1];
+                rankedSeqs[j] = rankedSeqs[j - 1];
+                --j;
+            }
+            ranked[j] = player;
+            rankedScores[j] = score;
+            rankedSeqs[j] = seq;
+        }
+        for (uint256 i = 0; i < count; ++i) {
+            players[i] = ranked[offset + i];
+            scores[i] = rankedScores[offset + i];
+        }
+    }
+
+    /// @dev Strict ranking order: lower score first, earlier best
+    ///   breaks a tie. Sequence numbers are unique per challenge, so
+    ///   the order is total — no two players ever compare equal.
+    function _ranksBefore(uint256 scoreA, uint256 seqA, uint256 scoreB, uint256 seqB) internal pure returns (bool) {
+        return scoreA < scoreB || (scoreA == scoreB && seqA < seqB);
     }
 
     /// @dev Entries in the page starting at `offset`: at most `limit`
