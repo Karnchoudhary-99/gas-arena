@@ -222,4 +222,19 @@ contract SeasonsTest is Test {
         vm.expectRevert(abi.encodeWithSelector(Arena.UnknownSeason.selector, 99));
         arena.getSeasonChallenges(99, 0, 10);
     }
+
+    function testPointsTable() public view {
+        uint256[10] memory expected = [uint256(25), 18, 15, 12, 10, 8, 6, 4, 2, 1];
+        for (uint256 rank = 1; rank <= 10; ++rank) {
+            assertEq(arena.pointsForRank(rank), expected[rank - 1]);
+        }
+        // Beyond the points ranks, and rank 0 (never scored): zero.
+        assertEq(arena.pointsForRank(11), 0);
+        assertEq(arena.pointsForRank(100), 0);
+        assertEq(arena.pointsForRank(0), 0);
+        // Strictly decreasing: every place gained is worth points.
+        for (uint256 rank = 1; rank < 10; ++rank) {
+            assertGt(arena.pointsForRank(rank), arena.pointsForRank(rank + 1));
+        }
+    }
 }
