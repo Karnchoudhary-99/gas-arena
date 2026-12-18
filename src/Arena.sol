@@ -538,6 +538,27 @@ contract Arena {
         emit ChallengeAttachedToSeason(seasonId, challengeId);
     }
 
+    /// @notice Championship points for a finishing rank in a season
+    ///   challenge: 25/18/15/12/10/8/6/4/2/1 for ranks 1-10, zero
+    ///   beyond. The steep top rewards winning, the long tail keeps
+    ///   consistent top-10 finishes worth chasing, and a fixed table
+    ///   (not a share of anything) means every season challenge is
+    ///   worth the same — no creator can inflate their series.
+    ///   Rank 0 (never scored) earns nothing.
+    function pointsForRank(uint256 rank) public pure returns (uint256) {
+        if (rank == 1) return 25;
+        if (rank == 2) return 18;
+        if (rank == 3) return 15;
+        if (rank == 4) return 12;
+        if (rank == 5) return 10;
+        if (rank == 6) return 8;
+        if (rank == 7) return 6;
+        if (rank == 8) return 4;
+        if (rank == 9) return 2;
+        if (rank == 10) return 1;
+        return 0;
+    }
+
     /// @notice Which season a challenge belongs to, if any.
     ///   `seasonId` is meaningful only when `inSeason` is true.
     function seasonOfChallenge(uint256 challengeId) external view returns (bool inSeason, uint256 seasonId) {
