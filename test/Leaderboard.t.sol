@@ -141,4 +141,75 @@ contract LeaderboardTest is Test {
         vm.expectRevert(abi.encodeWithSelector(Arena.UnknownChallenge.selector, 99));
         arena.getSubmission(99, 0);
     }
+
+    function testLeaderboardRanksByBestScore() public {
+        uint256 aliceScore = _submitAs(alice, address(naive));
+        uint256 bobScore = _submitAs(bob, address(optimized));
+        uint256 carolScore = _submitAs(carol, address(naive));
+        assertLt(bobScore, aliceScore);
+        // Same solution, same vectors: identical scores, so alice and
+        // carol tie and the earlier best (alice) ranks first.
+        assertEq(carolScore, aliceScore);
+
+        (address[] memory players, uint256[] memory scores) = arena.leaderboard(challengeId, 0, 10);
+        assertEq(players.length, 3);
+        assertEq(players[0], bob);
+        assertEq(scores[0], bobScore);
+        assertEq(players[1], alice);
+        assertEq(scores[1], aliceScore);
+        assertEq(players[2], carol);
+        assertEq(scores[2], carolScore);
+        // The board's head is the stored leader.
+        (,,,,, address leader, uint256 bestScore,) = arena.getChallenge(challengeId);
+        assertEq(leader, players[0]);
+        assertEq(bestScore, scores[0]);
+    }
+
+    function testLeaderboardTopNAndPaging() public {
+        _submitAs(alice, address(naive));
+        _submitAs(bob, address(optimized));
+        _submitAs(carol, address(naive));
+
+        (address[] memory top, uint256[] memory topScores) = arena.leaderboard(challengeId, 0, 1);
+        assertEq(top.length, 1);
+        assertEq(top[0], bob);
+        assertEq(topScores[0], arena.bestOf(challengeId, bob));
+
+        (address[] memory rest,) = arena.leaderboard(challengeId, 1, 10);
+        assertEq(rest.length, 2);
+        assertEq(rest[0], alice);
+        assertEq(rest[1], carol);
+
+        (address[] memory empty, uint256[] memory emptyScores) = arena.leaderboard(challengeId, 3, 10);
+        assertEq(empty.length, 0);
+        assertEq(emptyScores.length, 0);
+    }
+
+    function testLeaderboardReordersOnImprovement() public {
+        _submitAs(alice, address(naive));
+        _submitAs(bob, address(naive));
+        // Bob improves to the optimized score and takes the top; his
+        // tie-break sequence moves to the improving submission.
+        _submitAs(bob, address(optimized));
+        (address[] memory players,) = arena.leaderboard(challengeId, 0, 10);
+        assertEq(players[0], bob);
+        assertEq(players[1], alice);
+
+        // Alice matches bob's score later: bob keeps the top on the
+        // earlier-best tie-break, and stays the stored leader.
+        _submitAs(alice, address(optimized));
+        (players,) = arena.leaderboard(challengeId, 0, 10);
+        assertEq(players[0], bob);
+        assertEq(players[1], alice);
+        (,,,,, address leader,,) = arena.getChallenge(challengeId);
+        assertEq(leader, bob);
+    }
+
+    function testLeaderboardEmptyChallenge() public {
+        (address[] memory players, uint256[] memory scores) = arena.leaderboard(challengeId, 0, 10);
+        assertEq(players.length, 0);
+        assertEq(scores.length, 0);
+        vm.expectRevert(abi.encodeWithSelector(Arena.UnknownChallenge.selector, 99));
+        arena.leaderboard(99, 0, 10);
+    }
 }
