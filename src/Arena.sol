@@ -40,6 +40,23 @@ contract Arena {
         ///   keeping it unsorted makes `submit` O(1) no matter how
         ///   many players a challenge attracts.
         address[] players;
+        /// @dev Every scored submission in order; index i is the
+        ///   (i+1)-th submission. Failed submissions revert, so they
+        ///   never appear here — history only holds real scores.
+        Submission[] history;
+    }
+
+    /// @notice One scored submission, kept forever so a challenge's
+    ///   whole story is readable from chain state alone (events are
+    ///   cheaper, but a fresh client should not need an indexer to
+    ///   show who submitted what, when, and whether it mattered).
+    struct Submission {
+        address player;
+        address solution;
+        uint256 score;
+        uint64 timestamp;
+        bool personalBest;
+        bool newLeader;
     }
 
     Challenge[] private _challenges;
@@ -158,6 +175,18 @@ contract Arena {
             c.bestScore = score;
         }
 
+        c.history
+            .push(
+                Submission({
+                    player: msg.sender,
+                    solution: solution,
+                    score: score,
+                    timestamp: uint64(block.timestamp),
+                    personalBest: personalBest,
+                    newLeader: newLeader
+                })
+            );
+
         emit SubmissionScored(challengeId, msg.sender, solution, score, personalBest, newLeader);
     }
 
@@ -249,6 +278,34 @@ contract Arena {
         page = new address[](count);
         for (uint256 i = 0; i < count; ++i) {
             page[i] = players[offset + i];
+        }
+    }
+
+    /// @notice How many scored submissions a challenge has recorded.
+    ///   Always equals the `submissions` count in {getChallenge}.
+    function historyCount(uint256 challengeId) external view returns (uint256) {
+        return _challenge(challengeId).history.length;
+    }
+
+    /// @notice One history entry by index (0 = first submission).
+    ///   Reverts with an out-of-bounds panic for a bad index, like
+    ///   any array read; use {historyCount} to bound it.
+    function getSubmission(uint256 challengeId, uint256 index) external view returns (Submission memory) {
+        return _challenge(challengeId).history[index];
+    }
+
+    /// @notice Submission history in chronological order, paged like
+    ///   {getPlayers}: empty page past the end, limit clamped.
+    function getHistory(uint256 challengeId, uint256 offset, uint256 limit)
+        external
+        view
+        returns (Submission[] memory page)
+    {
+        Submission[] storage history = _challenge(challengeId).history;
+        uint256 count = _pageSize(history.length, offset, limit);
+        page = new Submission[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            page[i] = history[offset + i];
         }
     }
 
