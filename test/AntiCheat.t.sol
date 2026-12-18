@@ -159,4 +159,66 @@ contract AntiCheatTest is Test {
         assertEq(arena.forbiddenOpcode(address(optimized)), 0);
         assertEq(arena.forbiddenOpcode(alice), 0);
     }
+
+    function testCodeHashPinnedInHistory() public {
+        address solution = _etch(RETURNS_SIX);
+        vm.prank(alice);
+        arena.submit(challengeId, solution);
+        Arena.Submission memory entry = arena.getSubmission(challengeId, 0);
+        assertEq(entry.solution, solution);
+        assertEq(entry.codeHash, solution.codehash);
+        assertEq(entry.codeHash, keccak256(RETURNS_SIX));
+        assertTrue(arena.verifySubmissionCode(challengeId, 0));
+    }
+
+    function testVerifyDetectsCodeMutation() public {
+        address solution = _etch(RETURNS_SIX);
+        vm.prank(alice);
+        arena.submit(challengeId, solution);
+        assertTrue(arena.verifySubmissionCode(challengeId, 0));
+        // Same address, different code afterwards (upgrade /
+        // metamorphic redeploy): verification must say no.
+        vm.etch(solution, abi.encodePacked(RETURNS_SIX, hex"00"));
+        assertFalse(arena.verifySubmissionCode(challengeId, 0));
+        // History itself is untouched: it still pins the original.
+        assertEq(arena.getSubmission(challengeId, 0).codeHash, keccak256(RETURNS_SIX));
+    }
+
+    function testInspectSolutionReport() public {
+        address good = _etch(RETURNS_SIX);
+        (uint256 size, bytes32 codeHash, bool proxy, uint8 forbidden, bool eligible) = arena.inspectSolution(good);
+        assertEq(size, RETURNS_SIX.length);
+        assertEq(codeHash, keccak256(RETURNS_SIX));
+        assertFalse(proxy);
+        assertEq(forbidden, 0);
+        assertTrue(eligible);
+
+        address clone = _clone(good);
+        (,,, forbidden, eligible) = arena.inspectSolution(clone);
+        assertFalse(eligible);
+
+        address forwarder = _etch(abi.encodePacked(RETURNS_SIX, hex"f4"));
+        (,,, forbidden, eligible) = arena.inspectSolution(forwarder);
+        assertEq(forbidden, 0xf4);
+        assertFalse(eligible);
+
+        (size,,,, eligible) = arena.inspectSolution(alice);
+        assertEq(size, 0);
+        assertFalse(eligible);
+    }
+
+    function testSameCodeDifferentPlayersBothScore() public {
+        // Identical bytecode from two players is allowed: golf
+        // converges, and the codehash in history makes copying
+        // visible rather than punishable. Earliest best leads.
+        address solution = _etch(RETURNS_SIX);
+        vm.prank(alice);
+        uint256 first = arena.submit(challengeId, solution);
+        vm.prank(bob);
+        uint256 second = arena.submit(challengeId, solution);
+        assertEq(first, second);
+        (,,,,, address leader,,) = arena.getChallenge(challengeId);
+        assertEq(leader, alice);
+        assertEq(arena.getSubmission(challengeId, 0).codeHash, arena.getSubmission(challengeId, 1).codeHash);
+    }
 }
