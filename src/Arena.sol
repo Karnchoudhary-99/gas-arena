@@ -109,6 +109,12 @@ contract Arena {
     struct Submission {
         address player;
         address solution;
+        /// @notice keccak256 of the solution's bytecode at scoring
+        ///   time. Pins the score to exact code: if the address
+        ///   later holds different code (upgrade, metamorphic
+        ///   redeploy), {verifySubmissionCode} says so instead of
+        ///   the history silently describing code that is gone.
+        bytes32 codeHash;
         uint256 score;
         uint64 timestamp;
         bool personalBest;
@@ -163,6 +169,7 @@ contract Arena {
         uint256 indexed challengeId,
         address indexed player,
         address solution,
+        bytes32 codeHash,
         uint256 score,
         bool personalBest,
         bool newLeader
@@ -451,6 +458,7 @@ contract Arena {
                 Submission({
                     player: msg.sender,
                     solution: solution,
+                    codeHash: solution.codehash,
                     score: score,
                     timestamp: uint64(block.timestamp),
                     personalBest: personalBest,
@@ -458,7 +466,7 @@ contract Arena {
                 })
             );
 
-        emit SubmissionScored(challengeId, msg.sender, solution, score, personalBest, newLeader);
+        emit SubmissionScored(challengeId, msg.sender, solution, solution.codehash, score, personalBest, newLeader);
     }
 
     /// @notice Sponsor top-up: anyone may add to a challenge's prize
