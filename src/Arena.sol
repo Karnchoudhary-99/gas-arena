@@ -123,8 +123,7 @@ contract Arena {
     ///   keep the earlier leader.
     /// @return score Total measured gas across all vectors.
     function submit(uint256 challengeId, address solution) external returns (uint256 score) {
-        if (challengeId >= _challenges.length) revert UnknownChallenge(challengeId);
-        Challenge storage c = _challenges[challengeId];
+        Challenge storage c = _challenge(challengeId);
         if (block.timestamp > c.deadline) revert ChallengeClosed(challengeId);
         if (solution.code.length == 0) revert SolutionNotContract();
 
@@ -202,8 +201,7 @@ contract Arena {
             uint256 submissions
         )
     {
-        if (challengeId >= _challenges.length) revert UnknownChallenge(challengeId);
-        Challenge storage c = _challenges[challengeId];
+        Challenge storage c = _challenge(challengeId);
         return
             (c.creator, c.title, c.inputs.length, c.gasCapPerVector, c.deadline, c.leader, c.bestScore, c.submissions);
     }
@@ -215,8 +213,14 @@ contract Arena {
         view
         returns (bytes memory input, bytes32 expectedReturnHash)
     {
-        if (challengeId >= _challenges.length) revert UnknownChallenge(challengeId);
-        Challenge storage c = _challenges[challengeId];
+        Challenge storage c = _challenge(challengeId);
         return (c.inputs[vector], c.expectedReturnHashes[vector]);
+    }
+
+    /// @dev Storage pointer to a challenge, reverting for unknown ids
+    ///   so every entry point reports them the same way.
+    function _challenge(uint256 challengeId) internal view returns (Challenge storage c) {
+        if (challengeId >= _challenges.length) revert UnknownChallenge(challengeId);
+        c = _challenges[challengeId];
     }
 }
