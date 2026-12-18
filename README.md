@@ -19,7 +19,9 @@ state itself, so nobody has to trust a scoreboard server.
 - [x] Example challenge with naive vs optimized solutions showing the
       gas gap the arena measures (SumArray: 20249 vs 6269 gas in the
       demo script)
-- [ ] Leaderboard views (top-N with paging) and per-challenge history
+- [x] Leaderboard views (top-N with paging, earliest-best tie-break,
+      `rankOf` with gap to leader) and per-challenge submission
+      history, all readable from chain state
 - [ ] Seasons and prizes: entry fees, prize pool split for top ranks
 - [ ] Anti-cheat depth: bytecode-size limits, fresh-deployment
       requirement, hidden-vector commit/reveal rounds
@@ -47,7 +49,10 @@ state itself, so nobody has to trust a scoreboard server.
    best, and the challenge leader is whoever holds the lowest total.
 
 See [docs/scoring.md](docs/scoring.md) for the full spec and its
-limits (what gas measurement does and does not prove).
+limits (what gas measurement does and does not prove), and
+[docs/leaderboard.md](docs/leaderboard.md) for the ranking,
+tie-break and history views (`leaderboard`, `rankOf`, `getHistory`)
+that let any client render the scoreboard from chain state alone.
 
 ## Try it
 
