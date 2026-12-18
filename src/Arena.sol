@@ -714,6 +714,50 @@ contract Arena {
         return indexA < indexB;
     }
 
+    /// @notice One player's season standing without reading the
+    ///   whole board: 1-based rank in standings order, their points
+    ///   and wins, and how many points they trail the leader by (0
+    ///   for the leader). A player who has never scored in the
+    ///   season gets rank 0.
+    /// @dev Counts how many players rank strictly before this one,
+    ///   the same O(players) shape as {rankOf} — no sort needed for
+    ///   a single standing.
+    function seasonRankOf(uint256 seasonId, address player)
+        external
+        view
+        returns (uint256 rank, uint256 points, uint256 wins, uint256 gapToLeader)
+    {
+        Season storage s = _season(seasonId);
+        uint256 indexPlusOne = _seasonPlayerIndex[seasonId][player];
+        if (indexPlusOne == 0) return (0, 0, 0, 0);
+        points = seasonPointsOf[seasonId][player];
+        wins = seasonWinsOf[seasonId][player];
+        uint256 leaderPoints;
+        (rank, leaderPoints) = _seasonRankAndLeader(seasonId, s, points, wins, indexPlusOne - 1);
+        gapToLeader = leaderPoints - points;
+    }
+
+    /// @dev The counting loop behind {seasonRankOf}, in its own
+    ///   frame: rank is 1 plus everyone strictly ahead, and the
+    ///   leader's points are the board maximum.
+    function _seasonRankAndLeader(uint256 seasonId, Season storage s, uint256 points, uint256 wins, uint256 index)
+        internal
+        view
+        returns (uint256 rank, uint256 leaderPoints)
+    {
+        rank = 1;
+        leaderPoints = points;
+        for (uint256 i = 0; i < s.players.length; ++i) {
+            if (i == index) continue;
+            address other = s.players[i];
+            uint256 otherPoints = seasonPointsOf[seasonId][other];
+            if (otherPoints > leaderPoints) leaderPoints = otherPoints;
+            if (_seasonRanksBefore(otherPoints, seasonWinsOf[seasonId][other], i, points, wins, index)) {
+                ++rank;
+            }
+        }
+    }
+
     /// @notice Which season a challenge belongs to, if any.
     ///   `seasonId` is meaningful only when `inSeason` is true.
     function seasonOfChallenge(uint256 challengeId) external view returns (bool inSeason, uint256 seasonId) {
