@@ -758,6 +758,24 @@ contract Arena {
         }
     }
 
+    /// @notice The season champion: standings leader once the title
+    ///   is actually decided. `decided` is true only after the
+    ///   season has ended AND every attached challenge has been
+    ///   finalized — until then an unfinalized challenge can still
+    ///   move the board, so the leader is provisional and clients
+    ///   must not crown anyone. A decided season nobody scored in
+    ///   has champion `address(0)`.
+    function seasonChampion(uint256 seasonId) external view returns (address champion, uint256 points, bool decided) {
+        Season storage s = _season(seasonId);
+        decided = block.timestamp > s.endsAt;
+        for (uint256 i = 0; decided && i < s.challengeIds.length; ++i) {
+            if (!_challenges[s.challengeIds[i]].finalized) decided = false;
+        }
+        if (s.players.length == 0) return (address(0), 0, decided);
+        (address[] memory ranked, uint256[] memory rankedPoints,) = _seasonRanked(seasonId, s);
+        return (ranked[0], rankedPoints[0], decided);
+    }
+
     /// @notice Which season a challenge belongs to, if any.
     ///   `seasonId` is meaningful only when `inSeason` is true.
     function seasonOfChallenge(uint256 challengeId) external view returns (bool inSeason, uint256 seasonId) {
