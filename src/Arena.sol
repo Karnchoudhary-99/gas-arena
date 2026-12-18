@@ -248,17 +248,27 @@ contract Arena {
     ///   submission, so a score always means "correct on all vectors".
     ///   Only improvements replace a player's stored best, and ties
     ///   keep the earlier leader.
+    /// @notice On a prize challenge the first scored submission must
+    ///   carry exactly the entry fee as `msg.value`; it joins the
+    ///   prize pool. Every later submission from that player must
+    ///   carry nothing — improvements are free, and exactness means
+    ///   no wei is ever stranded by an overpayment. A failed first
+    ///   attempt reverts whole, fee included, so nobody pays for a
+    ///   solution that never scored.
     /// @return score Total measured gas across all vectors.
-    function submit(uint256 challengeId, address solution) external returns (uint256 score) {
+    function submit(uint256 challengeId, address solution) external payable returns (uint256 score) {
         Challenge storage c = _challenge(challengeId);
         if (block.timestamp > c.deadline) revert ChallengeClosed(challengeId);
         if (solution.code.length == 0) revert SolutionNotContract();
+        uint256 expectedFee = bestOf[challengeId][msg.sender] == 0 ? c.entryFee : 0;
+        if (msg.value != expectedFee) revert WrongEntryFee(expectedFee, msg.value);
 
         uint256 vectors = c.inputs.length;
         for (uint256 i = 0; i < vectors; ++i) {
             score += _runVector(c, solution, i);
         }
 
+        if (msg.value > 0) c.prizePool += msg.value;
         c.submissions += 1;
         uint256 previousBest = bestOf[challengeId][msg.sender];
         if (previousBest == 0) {
@@ -291,6 +301,45 @@ contract Arena {
             );
 
         emit SubmissionScored(challengeId, msg.sender, solution, score, personalBest, newLeader);
+    }
+
+    /// @notice Sponsor top-up: anyone may add to a challenge's prize
+    ///   pool while it is still open. The pool freezes at the
+    ///   deadline so the split finalization computes is the split
+    ///   players competed for.
+    function addPrize(uint256 challengeId) external payable {
+        Challenge storage c = _challenge(challengeId);
+        if (msg.value == 0) revert ZeroPrize();
+        if (block.timestamp > c.deadline || c.finalized) revert PrizeClosed(challengeId);
+        c.prizePool += msg.value;
+        emit PrizeAdded(challengeId, msg.sender, msg.value, c.prizePool);
+    }
+
+    /// @notice Prize state of a challenge. `sharesBps` is the
+    ///   effective split: a challenge created with no shares reads
+    ///   back as a single 10000 (winner-take-all), so clients never
+    ///   special-case the empty array.
+    function getPrizeInfo(uint256 challengeId)
+        external
+        view
+        returns (uint256 entryFee, uint256 prizePool, bool finalized, uint16[] memory sharesBps)
+    {
+        Challenge storage c = _challenge(challengeId);
+        sharesBps = _effectiveShares(c);
+        return (c.entryFee, c.prizePool, c.finalized, sharesBps);
+    }
+
+    /// @dev Stored shares, or winner-take-all when none were stored.
+    function _effectiveShares(Challenge storage c) internal view returns (uint16[] memory shares) {
+        if (c.prizeSharesBps.length == 0) {
+            shares = new uint16[](1);
+            shares[0] = uint16(BPS);
+            return shares;
+        }
+        shares = new uint16[](c.prizeSharesBps.length);
+        for (uint256 i = 0; i < shares.length; ++i) {
+            shares[i] = c.prizeSharesBps[i];
+        }
     }
 
     /// @dev One measured `staticcall`. The returndata size is checked
