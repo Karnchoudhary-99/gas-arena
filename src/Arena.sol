@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.39;
+
+import {ISolution} from "./ISolution.sol";
+
+/// @title Arena
+/// @notice Competitive gas-optimization challenges scored on-chain.
+/// @dev A challenge is a list of test vectors: input bytes plus the
+///   expected hash of the solution's returndata for that input. A
+///   submission is a deployed {ISolution} contract; the arena runs
+///   every vector against it with `staticcall` under a per-vector gas
+///   cap, verifies each output hash, and records the summed gas as the
+///   score. Lower is better. `staticcall` is the anti-cheat foundation:
+///   a solution cannot write state, so it cannot cache answers between
+///   vectors or reenter the arena — what it computes, it computes from
+///   the input alone, every time.
+contract Arena {
+    /// @notice Hard bounds that keep challenge creation and scoring
+    ///   inside one transaction's gas budget.
+    uint256 public constant MAX_VECTORS = 64;
+    uint256 public constant MAX_INPUT_BYTES = 8192;
+    uint256 public constant MAX_RETURN_BYTES = 8192;
+    uint256 public constant MAX_TITLE_BYTES = 128;
+
+    struct Challenge {
+        address creator;
+        string title;
+        bytes[] inputs;
+        bytes32[] expectedReturnHashes;
+        uint256 gasCapPerVector;
+        uint256 deadline;
+        address leader;
+        uint256 bestScore;
+        uint256 submissions;
+    }
+
+    Challenge[] private _challenges;
+
+    /// @notice Best (lowest) score per challenge per player; 0 = none.
+    mapping(uint256 challengeId => mapping(address player => uint256 score)) public bestOf;
+
+    event ChallengeCreated(
+        uint256 indexed challengeId, address indexed creator, string title, uint256 vectors, uint256 deadline
+    );
+    event SubmissionScored(
+        uint256 indexed challengeId,
+        address indexed player,
+        address solution,
+        uint256 score,
+        bool personalBest,
+        bool newLeader
+    );
+
+    error EmptyTitle();
+    error TitleTooLong();
+    error NoVectors();
+    error TooManyVectors();
+    error VectorLengthMismatch();
+    error InputTooLarge(uint256 vector);
+    error ZeroGasCap();
+    error DeadlineInPast();
+    error UnknownChallenge(uint256 challengeId);
+    error ChallengeClosed(uint256 challengeId);
+    error SolutionNotContract();
+    error VectorFailed(uint256 vector);
+    error WrongAnswer(uint256 vector);
+    error ReturnTooLarge(uint256 vector);
+
+    /// @notice The hash a creator registers for a vector whose correct
+    ///   output is `output`: the arena hashes the raw returndata of
+    ///   `solve`, which for a `bytes` return is `abi.encode(output)`.
+    function expectedHash(bytes memory output) public pure returns (bytes32) {
+        return keccak256(abi.encode(output));
+    }
+
+    /// @notice Register a new challenge.
+    /// @param title Human-readable challenge name.
+    /// @param inputs One input byte string per test vector.
+    /// @param expectedReturnHashes `expectedHash(correctOutput)` per
+    ///   vector, same order and length as `inputs`.
+    /// @param gasCapPerVector Gas forwarded to each `solve` call; a
+    ///   solution needing more fails that vector and the submission.
+    /// @param deadline Unix time after which submissions close.
+    /// @return challengeId The new challenge's id (sequential from 0).
+    function createChallenge(
+        string calldata title,
+        bytes[] calldata inputs,
+        bytes32[] calldata expectedReturnHashes,
+        uint256 gasCapPerVector,
+        uint256 deadline
+    ) external returns (uint256 challengeId) {
+        uint256 titleBytes = bytes(title).length;
+        if (titleBytes == 0) revert EmptyTitle();
+        if (titleBytes > MAX_TITLE_BYTES) revert TitleTooLong();
+        if (inputs.length == 0) revert NoVectors();
+        if (inputs.length > MAX_VECTORS) revert TooManyVectors();
+        if (inputs.length != expectedReturnHashes.length) revert VectorLengthMismatch();
+        if (gasCapPerVector == 0) revert ZeroGasCap();
+        if (deadline <= block.timestamp) revert DeadlineInPast();
+        for (uint256 i = 0; i < inputs.length; ++i) {
+            if (inputs[i].length > MAX_INPUT_BYTES) revert InputTooLarge(i);
+        }
+
+        challengeId = _challenges.length;
+        Challenge storage c = _challenges.push();
+        c.creator = msg.sender;
+        c.title = title;
+        for (uint256 i = 0; i < inputs.length; ++i) {
+            c.inputs.push(inputs[i]);
+            c.expectedReturnHashes.push(expectedReturnHashes[i]);
+        }
+        c.gasCapPerVector = gasCapPerVector;
+        c.deadline = deadline;
+
+        emit ChallengeCreated(challengeId, msg.sender, title, inputs.length, deadline);
+    }
+
+    /// @notice Score a deployed solution contract against a challenge.
+    /// @dev Runs every vector; any failure (revert, out of gas under
+    ///   the cap, oversized or wrong output) reverts the whole
+    ///   submission, so a score always means "correct on all vectors".
+    ///   Only improvements replace a player's stored best, and ties
+    ///   keep the earlier leader.
+    /// @return score Total measured gas across all vectors.
+    function submit(uint256 challengeId, address solution) external returns (uint256 score) {
+        if (challengeId >= _challenges.length) revert UnknownChallenge(challengeId);
+        Challenge storage c = _challenges[challengeId];
+        if (block.timestamp > c.deadline) revert ChallengeClosed(challengeId);
+        if (solution.code.length == 0) revert SolutionNotContract();
+
+        uint256 vectors = c.inputs.length;
+        for (uint256 i = 0; i < vectors; ++i) {
+            score += _runVector(c, solution, i);
+        }
+
+        c.submissions += 1;
+        uint256 previousBest = bestOf[challengeId][msg.sender];
+        bool personalBest = previousBest == 0 || score < previousBest;
+        if (personalBest) {
+            bestOf[challengeId][msg.sender] = score;
+        }
+        bool newLeader = c.leader == address(0) || score < c.bestScore;
+        if (newLeader) {
+            c.leader = msg.sender;
+            c.bestScore = score;
+        }
+
+        emit SubmissionScored(challengeId, msg.sender, solution, score, personalBest, newLeader);
+    }
+
+    /// @dev One measured `staticcall`. The returndata size is checked
+    ///   before copying so a solution returning megabytes cannot make
+    ///   the arena pay unbounded copy gas beyond the vector's cap.
+    function _runVector(Challenge storage c, address solution, uint256 vector) internal returns (uint256 used) {
+        bytes memory callData = abi.encodeCall(ISolution.solve, (c.inputs[vector]));
+        uint256 gasCap = c.gasCapPerVector;
+        bool ok;
+        bool tooLarge;
+        bytes memory returnData;
+        uint256 before = gasleft();
+        assembly {
+            ok := staticcall(gasCap, solution, add(callData, 0x20), mload(callData), 0, 0)
+            let size := returndatasize()
+            if gt(size, MAX_RETURN_BYTES) {
+                // Signal oversized returndata through a sentinel the
+                // caller turns into ReturnTooLarge; copying it first
+                // is exactly what this check exists to avoid.
+                returnData := 0
+                tooLarge := 1
+            }
+            if iszero(gt(size, MAX_RETURN_BYTES)) {
+                returnData := mload(0x40)
+                mstore(returnData, size)
+                returndatacopy(add(returnData, 0x20), 0, size)
+                mstore(0x40, add(add(returnData, 0x20), size))
+            }
+        }
+        used = before - gasleft();
+        if (tooLarge) revert ReturnTooLarge(vector);
+        if (!ok) revert VectorFailed(vector);
+        if (keccak256(returnData) != c.expectedReturnHashes[vector]) revert WrongAnswer(vector);
+    }
+
+    /// @notice Number of challenges ever created.
+    function challengeCount() external view returns (uint256) {
+        return _challenges.length;
+    }
+
+    /// @notice Challenge summary without the vector arrays (see
+    ///   {getVector} for those).
+    function getChallenge(uint256 challengeId)
+        external
+        view
+        returns (
+            address creator,
+            string memory title,
+            uint256 vectors,
+            uint256 gasCapPerVector,
+            uint256 deadline,
+            address leader,
+            uint256 bestScore,
+            uint256 submissions
+        )
+    {
+        if (challengeId >= _challenges.length) revert UnknownChallenge(challengeId);
+        Challenge storage c = _challenges[challengeId];
+        return
+            (c.creator, c.title, c.inputs.length, c.gasCapPerVector, c.deadline, c.leader, c.bestScore, c.submissions);
+    }
+
+    /// @notice One test vector's input and expected return hash, so
+    ///   players can reproduce scoring locally before submitting.
+    function getVector(uint256 challengeId, uint256 vector)
+        external
+        view
+        returns (bytes memory input, bytes32 expectedReturnHash)
+    {
+        if (challengeId >= _challenges.length) revert UnknownChallenge(challengeId);
+        Challenge storage c = _challenges[challengeId];
+        return (c.inputs[vector], c.expectedReturnHashes[vector]);
+    }
+}
