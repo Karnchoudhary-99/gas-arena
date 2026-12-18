@@ -22,7 +22,11 @@ state itself, so nobody has to trust a scoreboard server.
 - [x] Leaderboard views (top-N with paging, earliest-best tie-break,
       `rankOf` with gap to leader) and per-challenge submission
       history, all readable from chain state
-- [ ] Seasons and prizes: entry fees, prize pool split for top ranks
+- [x] Prizes: creator-seeded pool, sponsor top-ups, entry fee on
+      first scored submission (improvements free), basis-point split
+      for top ranks with renormalization and dust-to-rank-1,
+      pull-based claims after the deadline
+- [ ] Seasons: recurring challenges with cross-challenge standings
 - [ ] Anti-cheat depth: bytecode-size limits, fresh-deployment
       requirement, hidden-vector commit/reveal rounds
 - [ ] Deploy + demo script (local anvil walkthrough)
@@ -54,10 +58,23 @@ limits (what gas measurement does and does not prove), and
 tie-break and history views (`leaderboard`, `rankOf`, `getHistory`)
 that let any client render the scoreboard from chain state alone.
 
+## Prizes
+
+A challenge can carry an ETH prize pool: the creator seeds it,
+sponsors top it up with `addPrize`, and each player pays the entry
+fee once, on their first scored submission — improving your score
+afterwards is free. After the deadline anyone finalizes: the pool
+splits by the configured basis-point shares in leaderboard order
+(fewer players than paid ranks renormalizes the filled shares, so
+the whole pool always pays out), and winners pull their prize with
+`claimPrize`. See [docs/prizes.md](docs/prizes.md) for the full
+spec, including the no-players creator refund and why forced ETH
+is never counted.
+
 ## Try it
 
 ```bash
 forge test                  # unit + fuzz tests
 forge build                 # compile
-forge script script/Demo.s.sol   # naive vs optimized, scored live
+forge script script/Demo.s.sol   # naive vs optimized, scored live, prizes settled
 ```
