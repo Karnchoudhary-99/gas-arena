@@ -94,6 +94,11 @@ contract Arena {
     ///   zeroed by {claimPrize} before any transfer.
     mapping(uint256 challengeId => mapping(address player => uint256 amount)) public claimableOf;
 
+    /// @dev Reentrancy mutex for {claimPrize}, the arena's only
+    ///   outbound transfer. Claimable is also zeroed before paying,
+    ///   so the guard is defence in depth, not the only line.
+    bool private _claimLock;
+
     event ChallengeCreated(
         uint256 indexed challengeId, address indexed creator, string title, uint256 vectors, uint256 deadline
     );
@@ -340,6 +345,73 @@ contract Arena {
         for (uint256 i = 0; i < shares.length; ++i) {
             shares[i] = c.prizeSharesBps[i];
         }
+    }
+
+    /// @notice Split the prize pool into claimable balances. Anyone
+    ///   may call this once the deadline has passed; it runs exactly
+    ///   once, pays the leaderboard order the board already shows,
+    ///   and never pushes ETH — winners pull with {claimPrize}, so
+    ///   a winner whose address rejects transfers cannot block
+    ///   anyone else's prize.
+    /// @dev If fewer players scored than there are paid ranks, the
+    ///   filled ranks' shares renormalize proportionally (two
+    ///   players under a 50/30/20 split take 62.5/37.5), so the
+    ///   whole pool is always paid to the people who showed up.
+    ///   Integer-division dust goes to rank 1, so claimable always
+    ///   sums to the pool to the wei. With no players at all the
+    ///   pool is claimable by the creator — entry fees cannot exist
+    ///   without a scored submission, so this only ever returns
+    ///   seed and sponsor money, which sponsors accept by topping
+    ///   up a challenge nobody entered.
+    function finalize(uint256 challengeId) external {
+        Challenge storage c = _challenge(challengeId);
+        if (block.timestamp <= c.deadline) revert ChallengeNotEnded(challengeId);
+        if (c.finalized) revert AlreadyFinalized(challengeId);
+        c.finalized = true;
+
+        uint256 pool = c.prizePool;
+        (address[] memory ranked,) = _ranked(challengeId, c);
+        if (ranked.length == 0) {
+            if (pool > 0) claimableOf[challengeId][c.creator] += pool;
+            emit ChallengeFinalized(challengeId, pool, 0);
+            return;
+        }
+
+        uint16[] memory shares = _effectiveShares(c);
+        uint256 paidRanks = ranked.length < shares.length ? ranked.length : shares.length;
+        uint256 filledBps = 0;
+        for (uint256 i = 0; i < paidRanks; ++i) {
+            filledBps += shares[i];
+        }
+        uint256 assigned = 0;
+        for (uint256 i = 0; i < paidRanks; ++i) {
+            uint256 amount = (pool * shares[i]) / filledBps;
+            claimableOf[challengeId][ranked[i]] += amount;
+            assigned += amount;
+        }
+        // Dust from the divisions above: rank 1 takes the remainder
+        // so no wei is stranded in the arena.
+        if (assigned < pool) claimableOf[challengeId][ranked[0]] += pool - assigned;
+        emit ChallengeFinalized(challengeId, pool, paidRanks);
+    }
+
+    /// @notice Withdraw your prize for a finalized challenge.
+    /// @dev Checks-effects-interactions: the balance is zeroed
+    ///   before the transfer and a mutex guards reentry, so a
+    ///   claiming contract cannot collect twice. If the transfer
+    ///   itself fails the whole call reverts and the balance is
+    ///   restored for a later retry.
+    function claimPrize(uint256 challengeId) external {
+        _challenge(challengeId);
+        uint256 amount = claimableOf[challengeId][msg.sender];
+        if (amount == 0) revert NothingToClaim(challengeId);
+        if (_claimLock) revert TransferFailed();
+        _claimLock = true;
+        claimableOf[challengeId][msg.sender] = 0;
+        (bool ok,) = msg.sender.call{value: amount}("");
+        _claimLock = false;
+        if (!ok) revert TransferFailed();
+        emit PrizeClaimed(challengeId, msg.sender, amount);
     }
 
     /// @dev One measured `staticcall`. The returndata size is checked
