@@ -43,6 +43,7 @@ contract Demo is Script {
         console.log("submissions in history", arena.historyCount(challengeId));
 
         _printBoard(arena, challengeId, alice);
+        _antiCheatDemo(arena, challengeId, address(optimized), alice);
         _settlePrizes(arena, challengeId, seasonId, alice, bob);
     }
 
@@ -137,5 +138,33 @@ contract Demo is Script {
         (uint256 aliceRank,, uint256 aliceGap) = arena.rankOf(challengeId, alice);
         console.log("alice rank", aliceRank);
         console.log("alice gap to leader", aliceGap);
+    }
+
+    /// @dev The bytecode gate, live: the honest solution inspects
+    ///   clean and its recorded codehash verifies, while an
+    ///   EIP-1167 clone of the very same solution is rejected —
+    ///   forwarding to good code is still forwarding.
+    function _antiCheatDemo(Arena arena, uint256 challengeId, address optimized, address alice) internal {
+        (uint256 size,, bool proxy, uint8 forbidden, bool eligible) = arena.inspectSolution(optimized);
+        console.log("optimized size (bytes)", size);
+        console.log("optimized is proxy", proxy);
+        console.log("optimized forbidden opcode", forbidden);
+        console.log("optimized eligible", eligible);
+        console.log("submission 1 code verifies", arena.verifySubmissionCode(challengeId, 1));
+
+        bytes memory creation = abi.encodePacked(
+            hex"3d602d80600a3d3981f3363d3d373d3d3d363d73", optimized, hex"5af43d82803e903d91602b57fd5bf3"
+        );
+        address clone;
+        assembly {
+            clone := create(0, add(creation, 0x20), mload(creation))
+        }
+        console.log("clone is proxy", arena.isMinimalProxy(clone));
+        vm.prank(alice);
+        try arena.submit(challengeId, clone) {
+            console.log("clone submission UNEXPECTEDLY accepted");
+        } catch {
+            console.log("clone submission rejected (proxy)");
+        }
     }
 }

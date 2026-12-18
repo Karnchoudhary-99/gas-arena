@@ -35,6 +35,19 @@ contract Arena {
     uint256 public constant MAX_SEASON_CHALLENGES = 64;
     /// @notice Deepest finishing rank that earns season points.
     uint256 public constant MAX_POINTS_RANK = 10;
+    /// @notice Largest per-vector gas cap a creator may set.
+    ///   Without a ceiling a challenge could demand more gas per
+    ///   vector than a block holds, making every submission
+    ///   impossible while still collecting sponsor top-ups. 5M
+    ///   per vector stays inside any realistic block budget for
+    ///   honest challenges (the demo needs 200k).
+    uint256 public constant MAX_GAS_CAP_PER_VECTOR = 5_000_000;
+    /// @notice Largest solution bytecode the arena will score: the
+    ///   EIP-170 contract-size limit. A bigger "solution" could only
+    ///   exist via test cheatcodes or a chain without EIP-170, and
+    ///   unbounded code would make the anti-cheat bytecode scan in
+    ///   {submit} unbounded too — the cap keeps both honest.
+    uint256 public constant MAX_SOLUTION_BYTES = 24_576;
 
     struct Challenge {
         address creator;
@@ -103,6 +116,12 @@ contract Arena {
     struct Submission {
         address player;
         address solution;
+        /// @notice keccak256 of the solution's bytecode at scoring
+        ///   time. Pins the score to exact code: if the address
+        ///   later holds different code (upgrade, metamorphic
+        ///   redeploy), {verifySubmissionCode} says so instead of
+        ///   the history silently describing code that is gone.
+        bytes32 codeHash;
         uint256 score;
         uint64 timestamp;
         bool personalBest;
@@ -157,6 +176,7 @@ contract Arena {
         uint256 indexed challengeId,
         address indexed player,
         address solution,
+        bytes32 codeHash,
         uint256 score,
         bool personalBest,
         bool newLeader
@@ -169,10 +189,14 @@ contract Arena {
     error VectorLengthMismatch();
     error InputTooLarge(uint256 vector);
     error ZeroGasCap();
+    error GasCapTooLarge(uint256 gasCapPerVector);
     error DeadlineInPast();
     error UnknownChallenge(uint256 challengeId);
     error ChallengeClosed(uint256 challengeId);
     error SolutionNotContract();
+    error SolutionTooLarge(uint256 size);
+    error ProxySolution();
+    error ForbiddenOpcode(uint8 opcode);
     error VectorFailed(uint256 vector);
     error WrongAnswer(uint256 vector);
     error ReturnTooLarge(uint256 vector);
@@ -194,6 +218,110 @@ contract Arena {
     error ChallengeAlreadyInSeason(uint256 challengeId);
     error ChallengeHasSubmissions(uint256 challengeId);
     error DeadlineAfterSeasonEnd(uint256 challengeId);
+
+    /// @notice True when `solution` is an EIP-1167 minimal proxy:
+    ///   45 bytes of forwarding code around a 20-byte implementation
+    ///   address. Proxies are rejected as solutions because the code
+    ///   that scored must be the code at the submitted address —
+    ///   a proxy's behaviour lives in another contract that its
+    ///   owner can point elsewhere (or whose own logic can change),
+    ///   so a score pinned to the proxy address would prove
+    ///   nothing about what runs there tomorrow. Clients can call
+    ///   this before submitting to fail fast with a clear reason.
+    function isMinimalProxy(address solution) public view returns (bool) {
+        bytes memory code = solution.code;
+        if (code.length != 45) return false;
+        // EIP-1167 runtime: prefix, implementation, suffix.
+        bytes memory prefix = hex"363d3d373d3d3d363d73";
+        bytes memory suffix = hex"5af43d82803e903d91602b57fd5bf3";
+        for (uint256 i = 0; i < prefix.length; ++i) {
+            if (code[i] != prefix[i]) return false;
+        }
+        for (uint256 i = 0; i < suffix.length; ++i) {
+            if (code[30 + i] != suffix[i]) return false;
+        }
+        return true;
+    }
+
+    /// @notice The first code-forwarding opcode in a solution's
+    ///   bytecode — DELEGATECALL (0xf4) or CALLCODE (0xf2) — or 0
+    ///   when there is none. Either opcode lets a solution execute
+    ///   another contract's code as its own, which is a proxy by
+    ///   another name: the scored behaviour could change after
+    ///   scoring by changing the target. Plain CALL/STATICCALL
+    ///   stay legal (precompiles are legitimate golf tools); the
+    ///   residual oracle risk is documented in docs/anti-cheat.md.
+    /// @dev Walks real instruction boundaries, skipping PUSH
+    ///   immediates, so 0xf4 inside pushed data is not a false
+    ///   positive. The Solidity metadata trailer (CBOR + 2-byte
+    ///   length) is excluded for the same reason: its hash bytes
+    ///   are data, not code, and scanning them would randomly
+    ///   reject honest compiled solutions. Dead code after a
+    ///   RETURN still counts — golfed solutions should not carry
+    ///   forwarding opcodes anywhere.
+    function forbiddenOpcode(address solution) public view returns (uint8) {
+        bytes memory code = solution.code;
+        uint256 end = code.length;
+        if (end > 2) {
+            uint256 metaLength = (uint256(uint8(code[end - 2])) << 8) | uint256(uint8(code[end - 1]));
+            if (metaLength > 0 && metaLength + 2 < end) {
+                bytes1 first = code[end - metaLength - 2];
+                if (first == 0xa1 || first == 0xa2 || first == 0xa3) {
+                    end = end - metaLength - 2;
+                }
+            }
+        }
+        // Assembly walk: this runs on every submission over up to
+        // MAX_SOLUTION_BYTES of code, and the submitter pays for
+        // it — a Solidity byte loop costs several times more.
+        uint8 found = 0;
+        assembly {
+            let data := add(code, 0x20)
+            let i := 0
+            for {} lt(i, end) {} {
+                let opcode := byte(0, mload(add(data, i)))
+                if or(eq(opcode, 0xf4), eq(opcode, 0xf2)) {
+                    found := opcode
+                    break
+                }
+                switch and(gt(opcode, 0x5f), lt(opcode, 0x80))
+                case 1 {
+                    // PUSH1..PUSH32: skip opcode + immediate bytes.
+                    i := add(i, sub(opcode, 0x5e))
+                }
+                default { i := add(i, 1) }
+            }
+        }
+        return found;
+    }
+
+    /// @notice One-call anti-cheat report for a candidate solution,
+    ///   so a client can explain a rejection before the player
+    ///   pays for a reverting submission. `eligible` is exactly
+    ///   the bytecode gate {submit} applies (the vectors still
+    ///   have to pass, of course).
+    function inspectSolution(address solution)
+        external
+        view
+        returns (uint256 size, bytes32 codeHash, bool minimalProxy, uint8 forbidden, bool eligible)
+    {
+        size = solution.code.length;
+        codeHash = solution.codehash;
+        minimalProxy = isMinimalProxy(solution);
+        forbidden = forbiddenOpcode(solution);
+        eligible = size > 0 && size <= MAX_SOLUTION_BYTES && !minimalProxy && forbidden == 0;
+    }
+
+    /// @notice True when the code at a past submission's solution
+    ///   address is still byte-for-byte the code that scored.
+    ///   False means the address was upgraded or metamorphically
+    ///   redeployed after scoring — the recorded score stands as
+    ///   history, but nobody should trust that address to still
+    ///   be the solution that earned it.
+    function verifySubmissionCode(uint256 challengeId, uint256 index) external view returns (bool) {
+        Submission storage s = _challenge(challengeId).history[index];
+        return s.solution.codehash == s.codeHash;
+    }
 
     /// @notice The hash a creator registers for a vector whose correct
     ///   output is `output`: the arena hashes the raw returndata of
@@ -278,6 +406,7 @@ contract Arena {
         if (inputs.length > MAX_VECTORS) revert TooManyVectors();
         if (inputs.length != expectedReturnHashes.length) revert VectorLengthMismatch();
         if (gasCapPerVector == 0) revert ZeroGasCap();
+        if (gasCapPerVector > MAX_GAS_CAP_PER_VECTOR) revert GasCapTooLarge(gasCapPerVector);
         if (deadline <= block.timestamp) revert DeadlineInPast();
         for (uint256 i = 0; i < inputs.length; ++i) {
             if (inputs[i].length > MAX_INPUT_BYTES) revert InputTooLarge(i);
@@ -323,6 +452,10 @@ contract Arena {
         Challenge storage c = _challenge(challengeId);
         if (block.timestamp > c.deadline) revert ChallengeClosed(challengeId);
         if (solution.code.length == 0) revert SolutionNotContract();
+        if (solution.code.length > MAX_SOLUTION_BYTES) revert SolutionTooLarge(solution.code.length);
+        if (isMinimalProxy(solution)) revert ProxySolution();
+        uint8 forbidden = forbiddenOpcode(solution);
+        if (forbidden != 0) revert ForbiddenOpcode(forbidden);
         uint256 expectedFee = bestOf[challengeId][msg.sender] == 0 ? c.entryFee : 0;
         if (msg.value != expectedFee) revert WrongEntryFee(expectedFee, msg.value);
 
@@ -362,6 +495,7 @@ contract Arena {
                 Submission({
                     player: msg.sender,
                     solution: solution,
+                    codeHash: solution.codehash,
                     score: score,
                     timestamp: uint64(block.timestamp),
                     personalBest: personalBest,
@@ -369,7 +503,7 @@ contract Arena {
                 })
             );
 
-        emit SubmissionScored(challengeId, msg.sender, solution, score, personalBest, newLeader);
+        emit SubmissionScored(challengeId, msg.sender, solution, solution.codehash, score, personalBest, newLeader);
     }
 
     /// @notice Sponsor top-up: anyone may add to a challenge's prize
