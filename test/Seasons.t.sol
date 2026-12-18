@@ -490,4 +490,68 @@ contract SeasonsTest is Test {
         vm.expectRevert(abi.encodeWithSelector(Arena.UnknownSeason.selector, 42));
         arena.seasonStandings(42, 0, 10);
     }
+
+    function testSeasonRankOf() public {
+        (uint256 seasonId, uint256 challengeId) = _seasonChallenge();
+        vm.prank(carol);
+        arena.submit(challengeId, address(slow));
+        vm.prank(alice);
+        arena.submit(challengeId, address(naive));
+        vm.prank(bob);
+        arena.submit(challengeId, address(optimized));
+        vm.warp(block.timestamp + 1 days + 1);
+        arena.finalize(challengeId);
+
+        (uint256 rank, uint256 points, uint256 wins, uint256 gap) = arena.seasonRankOf(seasonId, bob);
+        assertEq(rank, 1);
+        assertEq(points, 25);
+        assertEq(wins, 1);
+        assertEq(gap, 0);
+
+        (rank, points, wins, gap) = arena.seasonRankOf(seasonId, alice);
+        assertEq(rank, 2);
+        assertEq(points, 18);
+        assertEq(wins, 0);
+        assertEq(gap, 7);
+
+        (rank, points,, gap) = arena.seasonRankOf(seasonId, carol);
+        assertEq(rank, 3);
+        assertEq(points, 15);
+        assertEq(gap, 10);
+
+        // Never scored in this season: rank 0, everything zero.
+        (rank, points, wins, gap) = arena.seasonRankOf(seasonId, dave);
+        assertEq(rank, 0);
+        assertEq(points, 0);
+        assertEq(wins, 0);
+        assertEq(gap, 0);
+
+        vm.expectRevert(abi.encodeWithSelector(Arena.UnknownSeason.selector, 42));
+        arena.seasonRankOf(42, alice);
+    }
+
+    function testSeasonRankOfAgreesWithStandings() public {
+        (uint256 seasonId, uint256 first) = _seasonChallenge();
+        uint256 second = _challenge(block.timestamp + 2 days);
+        arena.attachToSeason(seasonId, second);
+        vm.prank(bob);
+        arena.submit(first, address(naive));
+        vm.prank(alice);
+        arena.submit(first, address(optimized));
+        vm.prank(carol);
+        arena.submit(second, address(optimized));
+        vm.prank(alice);
+        arena.submit(second, address(slow));
+        vm.prank(dave);
+        arena.submit(second, address(naive));
+        vm.warp(block.timestamp + 2 days + 1);
+        arena.finalize(first);
+        arena.finalize(second);
+
+        (address[] memory players,,) = arena.seasonStandings(seasonId, 0, 10);
+        for (uint256 i = 0; i < players.length; ++i) {
+            (uint256 rank,,,) = arena.seasonRankOf(seasonId, players[i]);
+            assertEq(rank, i + 1);
+        }
+    }
 }
