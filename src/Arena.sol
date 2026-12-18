@@ -365,6 +365,32 @@ contract Arena {
         }
     }
 
+    /// @notice One player's standing without reading the whole board:
+    ///   1-based rank in leaderboard order, their best score, and how
+    ///   much gas they must shave to match the leader (0 for the
+    ///   leader). A player who has never scored gets rank 0, score 0.
+    /// @dev Counts how many players rank strictly before this one —
+    ///   O(players) in a view, no sort needed for a single standing.
+    function rankOf(uint256 challengeId, address player)
+        external
+        view
+        returns (uint256 rank, uint256 score, uint256 gapToLeader)
+    {
+        Challenge storage c = _challenge(challengeId);
+        score = bestOf[challengeId][player];
+        if (score == 0) return (0, 0, 0);
+        uint256 seq = _bestSeq[challengeId][player];
+        rank = 1;
+        for (uint256 i = 0; i < c.players.length; ++i) {
+            address other = c.players[i];
+            if (other == player) continue;
+            if (_ranksBefore(bestOf[challengeId][other], _bestSeq[challengeId][other], score, seq)) {
+                ++rank;
+            }
+        }
+        gapToLeader = score - c.bestScore;
+    }
+
     /// @dev Strict ranking order: lower score first, earlier best
     ///   breaks a tie. Sequence numbers are unique per challenge, so
     ///   the order is total — no two players ever compare equal.
