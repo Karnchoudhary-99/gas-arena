@@ -24,6 +24,11 @@ contract Arena {
     /// @notice Largest page any list view returns in one call; bigger
     ///   limits are clamped, so a view's cost stays predictable.
     uint256 public constant MAX_PAGE = 100;
+    /// @notice Most paid ranks a prize split may name. Finalization
+    ///   walks the paid ranks, so the bound keeps it cheap forever.
+    uint256 public constant MAX_PRIZE_RANKS = 10;
+    /// @notice Basis-point denominator for prize shares (10000 = 100%).
+    uint256 public constant BPS = 10_000;
 
     struct Challenge {
         address creator;
@@ -44,6 +49,22 @@ contract Arena {
         ///   (i+1)-th submission. Failed submissions revert, so they
         ///   never appear here — history only holds real scores.
         Submission[] history;
+        /// @notice Wei a player pays on their first scored submission
+        ///   (0 = free challenge). Improvements are always free:
+        ///   charging per attempt would punish the iteration the
+        ///   arena exists to encourage.
+        uint256 entryFee;
+        /// @notice Wei held for prizes: creator seed + sponsor
+        ///   top-ups + entry fees. Internal accounting only — ETH
+        ///   forced in via selfdestruct is not counted and cannot be
+        ///   paid out.
+        uint256 prizePool;
+        /// @notice Prize share per rank in basis points, rank 1
+        ///   first, summing to {BPS}. Empty means winner-take-all.
+        uint16[] prizeSharesBps;
+        /// @notice True once the pool has been split into claimable
+        ///   balances; finalization happens exactly once.
+        bool finalized;
     }
 
     /// @notice One scored submission, kept forever so a challenge's
@@ -69,9 +90,16 @@ contract Arena {
     ///   the score first, matching the leader rule in {submit}.
     mapping(uint256 challengeId => mapping(address player => uint256 seq)) private _bestSeq;
 
+    /// @notice Wei a player may withdraw for a finalized challenge;
+    ///   zeroed by {claimPrize} before any transfer.
+    mapping(uint256 challengeId => mapping(address player => uint256 amount)) public claimableOf;
+
     event ChallengeCreated(
         uint256 indexed challengeId, address indexed creator, string title, uint256 vectors, uint256 deadline
     );
+    event PrizeAdded(uint256 indexed challengeId, address indexed sponsor, uint256 amount, uint256 prizePool);
+    event ChallengeFinalized(uint256 indexed challengeId, uint256 prizePool, uint256 paidRanks);
+    event PrizeClaimed(uint256 indexed challengeId, address indexed player, uint256 amount);
     event SubmissionScored(
         uint256 indexed challengeId,
         address indexed player,
@@ -95,6 +123,14 @@ contract Arena {
     error VectorFailed(uint256 vector);
     error WrongAnswer(uint256 vector);
     error ReturnTooLarge(uint256 vector);
+    error InvalidPrizeShares();
+    error WrongEntryFee(uint256 expected, uint256 sent);
+    error ZeroPrize();
+    error PrizeClosed(uint256 challengeId);
+    error ChallengeNotEnded(uint256 challengeId);
+    error AlreadyFinalized(uint256 challengeId);
+    error NothingToClaim(uint256 challengeId);
+    error TransferFailed();
 
     /// @notice The hash a creator registers for a vector whose correct
     ///   output is `output`: the arena hashes the raw returndata of
@@ -119,6 +155,59 @@ contract Arena {
         uint256 gasCapPerVector,
         uint256 deadline
     ) external returns (uint256 challengeId) {
+        uint16[] memory noShares = new uint16[](0);
+        return _createChallenge(title, inputs, expectedReturnHashes, gasCapPerVector, deadline, 0, noShares, 0);
+    }
+
+    /// @notice Register a challenge with prizes. `msg.value` seeds
+    ///   the prize pool; sponsors may top it up with {addPrize} and
+    ///   entry fees join it as players enter.
+    /// @param entryFee Wei charged on a player's first scored
+    ///   submission (0 = free). Later improvements cost nothing.
+    /// @param prizeSharesBps Share of the pool per rank in basis
+    ///   points, rank 1 first, at most {MAX_PRIZE_RANKS} ranks,
+    ///   each positive, summing to exactly {BPS}. An empty array
+    ///   means winner-take-all.
+    function createChallenge(
+        string calldata title,
+        bytes[] calldata inputs,
+        bytes32[] calldata expectedReturnHashes,
+        uint256 gasCapPerVector,
+        uint256 deadline,
+        uint256 entryFee,
+        uint16[] calldata prizeSharesBps
+    ) external payable returns (uint256 challengeId) {
+        _validateShares(prizeSharesBps);
+        return _createChallenge(
+            title, inputs, expectedReturnHashes, gasCapPerVector, deadline, entryFee, prizeSharesBps, msg.value
+        );
+    }
+
+    /// @dev Shares are either empty (winner-take-all) or a complete
+    ///   split: bounded ranks, no zero share (a paid rank that pays
+    ///   nothing is a configuration mistake, not a prize), and a
+    ///   sum of exactly 100% so no part of the pool is unassigned.
+    function _validateShares(uint16[] calldata shares) internal pure {
+        if (shares.length == 0) return;
+        if (shares.length > MAX_PRIZE_RANKS) revert InvalidPrizeShares();
+        uint256 sum = 0;
+        for (uint256 i = 0; i < shares.length; ++i) {
+            if (shares[i] == 0) revert InvalidPrizeShares();
+            sum += shares[i];
+        }
+        if (sum != BPS) revert InvalidPrizeShares();
+    }
+
+    function _createChallenge(
+        string calldata title,
+        bytes[] calldata inputs,
+        bytes32[] calldata expectedReturnHashes,
+        uint256 gasCapPerVector,
+        uint256 deadline,
+        uint256 entryFee,
+        uint16[] memory prizeSharesBps,
+        uint256 seedPool
+    ) internal returns (uint256 challengeId) {
         uint256 titleBytes = bytes(title).length;
         if (titleBytes == 0) revert EmptyTitle();
         if (titleBytes > MAX_TITLE_BYTES) revert TitleTooLong();
@@ -141,8 +230,16 @@ contract Arena {
         }
         c.gasCapPerVector = gasCapPerVector;
         c.deadline = deadline;
+        c.entryFee = entryFee;
+        c.prizePool = seedPool;
+        for (uint256 i = 0; i < prizeSharesBps.length; ++i) {
+            c.prizeSharesBps.push(prizeSharesBps[i]);
+        }
 
-        emit ChallengeCreated(challengeId, msg.sender, title, inputs.length, deadline);
+        // Emit from storage: with eight parameters in scope, naming
+        // the calldata locals again here overflows the stack.
+        emit ChallengeCreated(challengeId, c.creator, c.title, c.inputs.length, c.deadline);
+        if (c.prizePool > 0) emit PrizeAdded(challengeId, c.creator, c.prizePool, c.prizePool);
     }
 
     /// @notice Score a deployed solution contract against a challenge.
