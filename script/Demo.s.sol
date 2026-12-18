@@ -6,10 +6,12 @@ import {Arena} from "../src/Arena.sol";
 import {SumArrayNaive, SumArrayOptimized} from "../src/examples/SumArray.sol";
 
 /// @notice Local walkthrough: deploy the arena, register the SumArray
-///   challenge, have two players submit the naive and the golfed
-///   solution, and print both scores plus the leaderboard and history
-///   the arena recorded. Simulation only (it pranks the two players),
-///   so run it without --broadcast:
+///   challenge with a seeded prize pool and an entry fee, have two
+///   players submit the naive and the golfed solution, print both
+///   scores plus the leaderboard and history the arena recorded,
+///   then warp past the deadline, finalize the split and claim.
+///   Simulation only (it pranks the two players), so run it without
+///   --broadcast:
 ///     forge script script/Demo.s.sol
 contract Demo is Script {
     function run() external {
@@ -17,6 +19,35 @@ contract Demo is Script {
         SumArrayNaive naive = new SumArrayNaive();
         SumArrayOptimized optimized = new SumArrayOptimized();
 
+        uint256 challengeId = _createChallenge(arena);
+        address alice = makeAddr("alice");
+        address bob = makeAddr("bob");
+        vm.deal(alice, 1 ether);
+        vm.deal(bob, 1 ether);
+        vm.prank(alice);
+        uint256 naiveScore = arena.submit{value: 0.1 ether}(challengeId, address(naive));
+        vm.prank(bob);
+        uint256 optimizedScore = arena.submit{value: 0.1 ether}(challengeId, address(optimized));
+        // Alice answers with the golfed solution too, tying bob's
+        // score later — the board keeps bob first (earliest best).
+        vm.prank(alice);
+        arena.submit(challengeId, address(optimized));
+
+        console.log("challenge", challengeId);
+        console.log("naive score    ", naiveScore);
+        console.log("optimized score", optimizedScore);
+        console.log("gas saved      ", naiveScore - optimizedScore);
+        console.log("players", arena.playerCount(challengeId));
+        console.log("submissions in history", arena.historyCount(challengeId));
+
+        _printBoard(arena, challengeId, alice);
+        _settlePrizes(arena, challengeId, alice, bob);
+    }
+
+    /// @dev Separate frame: vectors, shares and the seeded creation
+    ///   together push run() past the stack limit. 1 ether seed,
+    ///   0.1 ether entry fee, 70/30 split.
+    function _createChallenge(Arena arena) internal returns (uint256 challengeId) {
         uint256[] memory small = new uint256[](3);
         small[0] = 1;
         small[1] = 2;
@@ -35,27 +66,36 @@ contract Demo is Script {
         expected[0] = arena.expectedHash(abi.encode(uint256(6)));
         expected[1] = arena.expectedHash(abi.encode(largeSum));
 
-        uint256 challengeId =
-            arena.createChallenge("Sum the array", inputs, expected, 200_000, block.timestamp + 1 days);
-        address alice = makeAddr("alice");
-        address bob = makeAddr("bob");
-        vm.prank(alice);
-        uint256 naiveScore = arena.submit(challengeId, address(naive));
+        // 1 ether seed, 0.1 ether entry fee, 70/30 split.
+        uint16[] memory shares = new uint16[](2);
+        shares[0] = 7000;
+        shares[1] = 3000;
+        address creator = makeAddr("creator");
+        vm.deal(creator, 10 ether);
+        vm.prank(creator);
+        challengeId = arena.createChallenge{value: 1 ether}(
+            "Sum the array", inputs, expected, 200_000, block.timestamp + 1 days, 0.1 ether, shares
+        );
+        return challengeId;
+    }
+
+    /// @dev Deadline passes, anyone finalizes, winners pull. Bob
+    ///   leads on the earliest-best tie-break, so the 1.2 ether pool
+    ///   (seed + two entry fees) splits 0.84 to bob, 0.36 to alice.
+    function _settlePrizes(Arena arena, uint256 challengeId, address alice, address bob) internal {
+        (, uint256 pool,,) = arena.getPrizeInfo(challengeId);
+        console.log("prize pool (wei)", pool);
+        vm.warp(block.timestamp + 1 days + 1);
+        arena.finalize(challengeId);
+        console.log("bob claimable (wei)  ", arena.claimableOf(challengeId, bob));
+        console.log("alice claimable (wei)", arena.claimableOf(challengeId, alice));
         vm.prank(bob);
-        uint256 optimizedScore = arena.submit(challengeId, address(optimized));
-        // Alice answers with the golfed solution too, tying bob's
-        // score later — the board keeps bob first (earliest best).
+        arena.claimPrize(challengeId);
         vm.prank(alice);
-        arena.submit(challengeId, address(optimized));
-
-        console.log("challenge", challengeId);
-        console.log("naive score    ", naiveScore);
-        console.log("optimized score", optimizedScore);
-        console.log("gas saved      ", naiveScore - optimizedScore);
-        console.log("players", arena.playerCount(challengeId));
-        console.log("submissions in history", arena.historyCount(challengeId));
-
-        _printBoard(arena, challengeId, alice);
+        arena.claimPrize(challengeId);
+        console.log("bob balance (wei)  ", bob.balance);
+        console.log("alice balance (wei)", alice.balance);
+        console.log("arena balance (wei)", address(arena).balance);
     }
 
     /// @dev Separate frame: run() already holds enough locals that
