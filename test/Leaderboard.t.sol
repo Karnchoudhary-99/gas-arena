@@ -212,4 +212,68 @@ contract LeaderboardTest is Test {
         vm.expectRevert(abi.encodeWithSelector(Arena.UnknownChallenge.selector, 99));
         arena.leaderboard(99, 0, 10);
     }
+
+    function testRankOfStandingAndGap() public {
+        uint256 aliceScore = _submitAs(alice, address(naive));
+        uint256 bobScore = _submitAs(bob, address(optimized));
+        _submitAs(carol, address(naive));
+
+        (uint256 rank, uint256 score, uint256 gap) = arena.rankOf(challengeId, bob);
+        assertEq(rank, 1);
+        assertEq(score, bobScore);
+        assertEq(gap, 0);
+
+        (rank, score, gap) = arena.rankOf(challengeId, alice);
+        assertEq(rank, 2);
+        assertEq(score, aliceScore);
+        assertEq(gap, aliceScore - bobScore);
+
+        // Carol ties alice but set her best later, so she ranks third
+        // with the same gap.
+        (rank, score, gap) = arena.rankOf(challengeId, carol);
+        assertEq(rank, 3);
+        assertEq(score, aliceScore);
+        assertEq(gap, aliceScore - bobScore);
+    }
+
+    function testRankOfUnscoredPlayer() public {
+        _submitAs(alice, address(naive));
+        (uint256 rank, uint256 score, uint256 gap) = arena.rankOf(challengeId, carol);
+        assertEq(rank, 0);
+        assertEq(score, 0);
+        assertEq(gap, 0);
+        vm.expectRevert(abi.encodeWithSelector(Arena.UnknownChallenge.selector, 99));
+        arena.rankOf(99, alice);
+    }
+
+    /// @dev Whatever order a crowd submits in, the board comes back
+    ///   sorted, every rankOf agrees with the board position, and
+    ///   history holds exactly one entry per submission.
+    function testFuzzLeaderboardSortedAndRanksAgree(uint256 seed) public {
+        uint256 crowd = 12;
+        uint256 submissions = 0;
+        for (uint256 i = 0; i < crowd; ++i) {
+            address player = address(uint160(0xA000 + i));
+            bool optimizedRun = (seed >> i) & 1 == 1;
+            _submitAs(player, optimizedRun ? address(optimized) : address(naive));
+            ++submissions;
+            // A quarter of the crowd also resubmits the other solution.
+            if ((seed >> (32 + i)) & 3 == 0) {
+                _submitAs(player, optimizedRun ? address(naive) : address(optimized));
+                ++submissions;
+            }
+        }
+        assertEq(arena.playerCount(challengeId), crowd);
+        assertEq(arena.historyCount(challengeId), submissions);
+
+        (address[] memory players, uint256[] memory scores) = arena.leaderboard(challengeId, 0, 100);
+        assertEq(players.length, crowd);
+        for (uint256 i = 0; i < crowd; ++i) {
+            assertEq(scores[i], arena.bestOf(challengeId, players[i]));
+            if (i > 0) assertLe(scores[i - 1], scores[i]);
+            (uint256 rank, uint256 score,) = arena.rankOf(challengeId, players[i]);
+            assertEq(rank, i + 1);
+            assertEq(score, scores[i]);
+        }
+    }
 }
