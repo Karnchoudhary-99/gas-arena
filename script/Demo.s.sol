@@ -55,6 +55,12 @@ contract Demo is Script {
         console.log("players", arena.playerCount(challengeId));
         console.log("submissions in history", arena.historyCount(challengeId));
 
+        _printBoard(arena, challengeId, alice);
+    }
+
+    /// @dev Separate frame: run() already holds enough locals that
+    ///   the board arrays push it past the stack limit.
+    function _printBoard(Arena arena, uint256 challengeId, address alice) internal view {
         (address[] memory players, uint256[] memory scores) = arena.leaderboard(challengeId, 0, 10);
         for (uint256 i = 0; i < players.length; ++i) {
             console.log("rank", i + 1);
