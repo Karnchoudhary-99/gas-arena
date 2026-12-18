@@ -74,4 +74,39 @@ contract AntiCheatTest is Test {
         SumArrayOptimized optimized = new SumArrayOptimized();
         assertLt(address(optimized).code.length, arena.MAX_SOLUTION_BYTES());
     }
+
+    /// @dev Deploy a real EIP-1167 clone of `implementation`.
+    function _clone(address implementation) internal returns (address clone) {
+        bytes memory creation = abi.encodePacked(
+            hex"3d602d80600a3d3981f3363d3d373d3d3d363d73", implementation, hex"5af43d82803e903d91602b57fd5bf3"
+        );
+        assembly {
+            clone := create(0, add(creation, 0x20), mload(creation))
+        }
+        require(clone != address(0), "clone failed");
+    }
+
+    function testMinimalProxyDetectedAndRejected() public {
+        address implementation = _etch(RETURNS_SIX);
+        address clone = _clone(implementation);
+        assertEq(clone.code.length, 45);
+        assertTrue(arena.isMinimalProxy(clone));
+        // The clone would return the right answer by forwarding —
+        // it is rejected for what it is, not for failing vectors.
+        vm.prank(alice);
+        vm.expectRevert(Arena.ProxySolution.selector);
+        arena.submit(challengeId, clone);
+    }
+
+    function testProxyLookalikesAreNotProxies() public {
+        address implementation = _etch(RETURNS_SIX);
+        address clone = _clone(implementation);
+        bytes memory code = clone.code;
+        code[44] = bytes1(uint8(code[44]) ^ 0xff);
+        address lookalike = _etch(code);
+        assertFalse(arena.isMinimalProxy(lookalike));
+        assertFalse(arena.isMinimalProxy(implementation));
+        assertFalse(arena.isMinimalProxy(alice));
+        assertFalse(arena.isMinimalProxy(address(arena)));
+    }
 }
