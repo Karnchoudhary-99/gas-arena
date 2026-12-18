@@ -181,6 +181,7 @@ contract Arena {
     error SolutionNotContract();
     error SolutionTooLarge(uint256 size);
     error ProxySolution();
+    error ForbiddenOpcode(uint8 opcode);
     error VectorFailed(uint256 vector);
     error WrongAnswer(uint256 vector);
     error ReturnTooLarge(uint256 vector);
@@ -225,6 +226,48 @@ contract Arena {
             if (code[30 + i] != suffix[i]) return false;
         }
         return true;
+    }
+
+    /// @notice The first code-forwarding opcode in a solution's
+    ///   bytecode — DELEGATECALL (0xf4) or CALLCODE (0xf2) — or 0
+    ///   when there is none. Either opcode lets a solution execute
+    ///   another contract's code as its own, which is a proxy by
+    ///   another name: the scored behaviour could change after
+    ///   scoring by changing the target. Plain CALL/STATICCALL
+    ///   stay legal (precompiles are legitimate golf tools); the
+    ///   residual oracle risk is documented in docs/anti-cheat.md.
+    /// @dev Walks real instruction boundaries, skipping PUSH
+    ///   immediates, so 0xf4 inside pushed data is not a false
+    ///   positive. The Solidity metadata trailer (CBOR + 2-byte
+    ///   length) is excluded for the same reason: its hash bytes
+    ///   are data, not code, and scanning them would randomly
+    ///   reject honest compiled solutions. Dead code after a
+    ///   RETURN still counts — golfed solutions should not carry
+    ///   forwarding opcodes anywhere.
+    function forbiddenOpcode(address solution) public view returns (uint8) {
+        bytes memory code = solution.code;
+        uint256 end = code.length;
+        if (end > 2) {
+            uint256 metaLength = (uint256(uint8(code[end - 2])) << 8) | uint256(uint8(code[end - 1]));
+            if (metaLength > 0 && metaLength + 2 < end) {
+                bytes1 first = code[end - metaLength - 2];
+                if (first == 0xa1 || first == 0xa2 || first == 0xa3) {
+                    end = end - metaLength - 2;
+                }
+            }
+        }
+        uint256 i = 0;
+        while (i < end) {
+            uint8 opcode = uint8(code[i]);
+            if (opcode == 0xf4 || opcode == 0xf2) return opcode;
+            if (opcode >= 0x60 && opcode <= 0x7f) {
+                // PUSH1..PUSH32: skip the immediate bytes.
+                i += 1 + (opcode - 0x5f);
+            } else {
+                i += 1;
+            }
+        }
+        return 0;
     }
 
     /// @notice The hash a creator registers for a vector whose correct
@@ -357,6 +400,8 @@ contract Arena {
         if (solution.code.length == 0) revert SolutionNotContract();
         if (solution.code.length > MAX_SOLUTION_BYTES) revert SolutionTooLarge(solution.code.length);
         if (isMinimalProxy(solution)) revert ProxySolution();
+        uint8 forbidden = forbiddenOpcode(solution);
+        if (forbidden != 0) revert ForbiddenOpcode(forbidden);
         uint256 expectedFee = bestOf[challengeId][msg.sender] == 0 ? c.entryFee : 0;
         if (msg.value != expectedFee) revert WrongEntryFee(expectedFee, msg.value);
 
