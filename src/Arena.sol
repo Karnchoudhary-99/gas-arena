@@ -256,18 +256,28 @@ contract Arena {
                 }
             }
         }
-        uint256 i = 0;
-        while (i < end) {
-            uint8 opcode = uint8(code[i]);
-            if (opcode == 0xf4 || opcode == 0xf2) return opcode;
-            if (opcode >= 0x60 && opcode <= 0x7f) {
-                // PUSH1..PUSH32: skip the immediate bytes.
-                i += 1 + (opcode - 0x5f);
-            } else {
-                i += 1;
+        // Assembly walk: this runs on every submission over up to
+        // MAX_SOLUTION_BYTES of code, and the submitter pays for
+        // it — a Solidity byte loop costs several times more.
+        uint8 found = 0;
+        assembly {
+            let data := add(code, 0x20)
+            let i := 0
+            for {} lt(i, end) {} {
+                let opcode := byte(0, mload(add(data, i)))
+                if or(eq(opcode, 0xf4), eq(opcode, 0xf2)) {
+                    found := opcode
+                    break
+                }
+                switch and(gt(opcode, 0x5f), lt(opcode, 0x80))
+                case 1 {
+                    // PUSH1..PUSH32: skip opcode + immediate bytes.
+                    i := add(i, sub(opcode, 0x5e))
+                }
+                default { i := add(i, 1) }
             }
         }
-        return 0;
+        return found;
     }
 
     /// @notice The hash a creator registers for a vector whose correct
