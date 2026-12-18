@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.39;
+
+import {Test} from "forge-std/Test.sol";
+import {Arena} from "../src/Arena.sol";
+import {ISolution} from "../src/ISolution.sol";
+import {SumArrayNaive, SumArrayOptimized} from "../src/examples/SumArray.sol";
+
+/// @dev Correct SumArray answer, but burns extra gas first so tests
+///   can place it deterministically below the naive solution.
+contract SeasonSlowSolution is ISolution {
+    function solve(bytes calldata input) external pure returns (bytes memory) {
+        uint256 acc = 0;
+        for (uint256 i = 0; i < 2_000; ++i) {
+            acc += i;
+        }
+        uint256[] memory values = abi.decode(input, (uint256[]));
+        uint256 sum = 0;
+        for (uint256 i = 0; i < values.length; ++i) {
+            sum += values[i];
+        }
+        // acc is folded in multiplied by zero: the loop must run,
+        // the answer must not change.
+        return abi.encode(sum + acc * 0);
+    }
+}
+
+contract SeasonsTest is Test {
+    Arena internal arena;
+    SumArrayNaive internal naive;
+    SumArrayOptimized internal optimized;
+    SeasonSlowSolution internal slow;
+    address internal alice = makeAddr("alice");
+    address internal bob = makeAddr("bob");
+    address internal carol = makeAddr("carol");
+    address internal dave = makeAddr("dave");
+
+    function setUp() public {
+        arena = new Arena();
+        naive = new SumArrayNaive();
+        optimized = new SumArrayOptimized();
+        slow = new SeasonSlowSolution();
+    }
+
+    function _vectors() internal view returns (bytes[] memory inputs, bytes32[] memory expected) {
+        uint256[] memory a = new uint256[](3);
+        a[0] = 1;
+        a[1] = 2;
+        a[2] = 3;
+        inputs = new bytes[](1);
+        inputs[0] = abi.encode(a);
+        expected = new bytes32[](1);
+        expected[0] = arena.expectedHash(abi.encode(uint256(6)));
+    }
+
+    /// @dev A free SumArray challenge created by this contract (the
+    ///   season creator in these tests) with the given deadline.
+    function _challenge(uint256 deadline) internal returns (uint256 challengeId) {
+        (bytes[] memory inputs, bytes32[] memory expected) = _vectors();
+        challengeId = arena.createChallenge("Sum the array", inputs, expected, 1_000_000, deadline);
+    }
+
+    function _season() internal returns (uint256 seasonId) {
+        seasonId = arena.createSeason("Season 1", block.timestamp + 30 days);
+    }
+
+    /// @dev Season with one attached challenge ending in a day.
+    function _seasonChallenge() internal returns (uint256 seasonId, uint256 challengeId) {
+        seasonId = _season();
+        challengeId = _challenge(block.timestamp + 1 days);
+        arena.attachToSeason(seasonId, challengeId);
+    }
+
+    function testCreateSeasonReadsBack() public {
+        uint256 endsAt = block.timestamp + 30 days;
+        vm.expectEmit(true, true, false, true);
+        emit Arena.SeasonCreated(0, address(this), "Season 1", endsAt);
+        uint256 seasonId = arena.createSeason("Season 1", endsAt);
+
+        assertEq(seasonId, 0);
+        assertEq(arena.seasonCount(), 1);
+        (address creator, string memory title, uint256 readEndsAt, uint256 challenges, uint256 players) =
+            arena.getSeason(seasonId);
+        assertEq(creator, address(this));
+        assertEq(title, "Season 1");
+        assertEq(readEndsAt, endsAt);
+        assertEq(challenges, 0);
+        assertEq(players, 0);
+
+        // Ids are sequential, like challenge ids.
+        assertEq(arena.createSeason("Season 2", endsAt), 1);
+        assertEq(arena.seasonCount(), 2);
+    }
+
+    function testCreateSeasonValidation() public {
+        vm.expectRevert(Arena.EmptyTitle.selector);
+        arena.createSeason("", block.timestamp + 1 days);
+
+        string memory longTitle = new string(129);
+        vm.expectRevert(Arena.TitleTooLong.selector);
+        arena.createSeason(longTitle, block.timestamp + 1 days);
+
+        vm.expectRevert(Arena.SeasonEndInPast.selector);
+        arena.createSeason("Season 1", block.timestamp);
+
+        vm.expectRevert(Arena.SeasonEndInPast.selector);
+        arena.createSeason("Season 1", block.timestamp - 1);
+    }
+
+    function testUnknownSeasonReverts() public {
+        vm.expectRevert(abi.encodeWithSelector(Arena.UnknownSeason.selector, 0));
+        arena.getSeason(0);
+
+        _season();
+        vm.expectRevert(abi.encodeWithSelector(Arena.UnknownSeason.selector, 1));
+        arena.getSeason(1);
+    }
+
+    function testAttachReadsBack() public {
+        uint256 seasonId = _season();
+        uint256 first = _challenge(block.timestamp + 1 days);
+        uint256 second = _challenge(block.timestamp + 2 days);
+
+        (bool inSeason, uint256 readSeason) = arena.seasonOfChallenge(first);
+        assertFalse(inSeason);
+        assertEq(readSeason, 0);
+
+        vm.expectEmit(true, true, false, true);
+        emit Arena.ChallengeAttachedToSeason(seasonId, first);
+        arena.attachToSeason(seasonId, first);
+        arena.attachToSeason(seasonId, second);
+
+        (inSeason, readSeason) = arena.seasonOfChallenge(second);
+        assertTrue(inSeason);
+        assertEq(readSeason, seasonId);
+
+        (,,, uint256 challenges,) = arena.getSeason(seasonId);
+        assertEq(challenges, 2);
+
+        uint256[] memory page = arena.getSeasonChallenges(seasonId, 0, 10);
+        assertEq(page.length, 2);
+        assertEq(page[0], first);
+        assertEq(page[1], second);
+        // Paging: past the end is an empty page, not a revert.
+        assertEq(arena.getSeasonChallenges(seasonId, 2, 10).length, 0);
+        assertEq(arena.getSeasonChallenges(seasonId, 1, 1)[0], second);
+    }
+
+    function testAttachRequiresBothCreators() public {
+        uint256 seasonId = _season();
+        uint256 challengeId = _challenge(block.timestamp + 1 days);
+
+        // Alice owns neither: the season check fires first.
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(Arena.NotSeasonCreator.selector, seasonId));
+        arena.attachToSeason(seasonId, challengeId);
+
+        // Alice's own season cannot draft this contract's challenge.
+        vm.prank(alice);
+        uint256 aliceSeason = arena.createSeason("Alice season", block.timestamp + 30 days);
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(Arena.NotChallengeCreator.selector, challengeId));
+        arena.attachToSeason(aliceSeason, challengeId);
+    }
+
+    function testAttachRejectsSecondSeasonAndScoredChallenge() public {
+        (uint256 seasonId, uint256 challengeId) = _seasonChallenge();
+        uint256 otherSeason = arena.createSeason("Season 2", block.timestamp + 30 days);
+
+        vm.expectRevert(abi.encodeWithSelector(Arena.ChallengeAlreadyInSeason.selector, challengeId));
+        arena.attachToSeason(otherSeason, challengeId);
+        vm.expectRevert(abi.encodeWithSelector(Arena.ChallengeAlreadyInSeason.selector, challengeId));
+        arena.attachToSeason(seasonId, challengeId);
+
+        // Once anyone has scored, the stakes can no longer change.
+        uint256 scored = _challenge(block.timestamp + 1 days);
+        vm.prank(alice);
+        arena.submit(scored, address(naive));
+        vm.expectRevert(abi.encodeWithSelector(Arena.ChallengeHasSubmissions.selector, scored));
+        arena.attachToSeason(seasonId, scored);
+    }
+
+    function testAttachWindowRules() public {
+        uint256 seasonId = arena.createSeason("Short season", block.timestamp + 7 days);
+
+        // Deadline after the season ends: the series would settle late.
+        uint256 late = _challenge(block.timestamp + 8 days);
+        vm.expectRevert(abi.encodeWithSelector(Arena.DeadlineAfterSeasonEnd.selector, late));
+        arena.attachToSeason(seasonId, late);
+
+        // Deadline exactly at the season end is inside the window.
+        uint256 exact = _challenge(block.timestamp + 7 days);
+        arena.attachToSeason(seasonId, exact);
+
+        // After the season ends nothing more can be attached.
+        uint256 another = _challenge(block.timestamp + 7 days);
+        vm.warp(block.timestamp + 7 days + 1);
+        vm.expectRevert(abi.encodeWithSelector(Arena.SeasonEnded.selector, seasonId));
+        arena.attachToSeason(seasonId, another);
+    }
+
+    function testAttachSeasonFull() public {
+        uint256 seasonId = _season();
+        for (uint256 i = 0; i < arena.MAX_SEASON_CHALLENGES(); ++i) {
+            arena.attachToSeason(seasonId, _challenge(block.timestamp + 1 days));
+        }
+        uint256 extra = _challenge(block.timestamp + 1 days);
+        vm.expectRevert(abi.encodeWithSelector(Arena.SeasonFull.selector, seasonId));
+        arena.attachToSeason(seasonId, extra);
+    }
+
+    function testAttachUnknownIdsRevert() public {
+        uint256 seasonId = _season();
+        uint256 challengeId = _challenge(block.timestamp + 1 days);
+
+        vm.expectRevert(abi.encodeWithSelector(Arena.UnknownSeason.selector, 99));
+        arena.attachToSeason(99, challengeId);
+        vm.expectRevert(abi.encodeWithSelector(Arena.UnknownChallenge.selector, 99));
+        arena.attachToSeason(seasonId, 99);
+        vm.expectRevert(abi.encodeWithSelector(Arena.UnknownChallenge.selector, 99));
+        arena.seasonOfChallenge(99);
+        vm.expectRevert(abi.encodeWithSelector(Arena.UnknownSeason.selector, 99));
+        arena.getSeasonChallenges(99, 0, 10);
+    }
+}
