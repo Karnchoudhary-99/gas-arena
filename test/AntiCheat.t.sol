@@ -109,4 +109,54 @@ contract AntiCheatTest is Test {
         assertFalse(arena.isMinimalProxy(alice));
         assertFalse(arena.isMinimalProxy(address(arena)));
     }
+
+    function testDelegatecallInDeadCodeRejected() public {
+        address solution = _etch(abi.encodePacked(RETURNS_SIX, hex"f4"));
+        assertEq(arena.forbiddenOpcode(solution), 0xf4);
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(Arena.ForbiddenOpcode.selector, uint8(0xf4)));
+        arena.submit(challengeId, solution);
+    }
+
+    function testCallcodeRejected() public {
+        address solution = _etch(abi.encodePacked(RETURNS_SIX, hex"f2"));
+        assertEq(arena.forbiddenOpcode(solution), 0xf2);
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(Arena.ForbiddenOpcode.selector, uint8(0xf2)));
+        arena.submit(challengeId, solution);
+    }
+
+    function testForbiddenBytesInsidePushDataScore() public {
+        // PUSH32 whose immediate is full of 0xf4/0xf2, POP it, then
+        // return six: data bytes are not opcodes.
+        bytes memory code =
+            abi.encodePacked(hex"7ff4f2f4f2f4f2f4f2f4f2f4f2f4f2f4f2f4f2f4f2f4f2f4f2f4f2f4f2f4f2f4f250", RETURNS_SIX);
+        address solution = _etch(code);
+        assertEq(arena.forbiddenOpcode(solution), 0);
+        vm.prank(alice);
+        assertGt(arena.submit(challengeId, solution), 0);
+    }
+
+    function testMetadataTrailerIsNotScanned() public {
+        // CBOR-ish trailer (0xa2 + 10 bytes incl. 0xf4/0xf2 + 2-byte
+        // length 11) like solc appends: hash bytes are data.
+        bytes memory code = abi.encodePacked(RETURNS_SIX, hex"a2f4f2f4f2f4f2f4f2f4f2000b");
+        address solution = _etch(code);
+        assertEq(arena.forbiddenOpcode(solution), 0);
+        vm.prank(alice);
+        assertGt(arena.submit(challengeId, solution), 0);
+    }
+
+    function testTruncatedPushAtEndIsHarmless() public {
+        address solution = _etch(abi.encodePacked(RETURNS_SIX, hex"7ff4"));
+        assertEq(arena.forbiddenOpcode(solution), 0);
+        vm.prank(alice);
+        assertGt(arena.submit(challengeId, solution), 0);
+    }
+
+    function testCompiledSolutionsHaveNoForbiddenOpcode() public {
+        SumArrayOptimized optimized = new SumArrayOptimized();
+        assertEq(arena.forbiddenOpcode(address(optimized)), 0);
+        assertEq(arena.forbiddenOpcode(alice), 0);
+    }
 }
