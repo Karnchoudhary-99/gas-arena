@@ -21,6 +21,9 @@ contract Arena {
     uint256 public constant MAX_INPUT_BYTES = 8192;
     uint256 public constant MAX_RETURN_BYTES = 8192;
     uint256 public constant MAX_TITLE_BYTES = 128;
+    /// @notice Largest page any list view returns in one call; bigger
+    ///   limits are clamped, so a view's cost stays predictable.
+    uint256 public constant MAX_PAGE = 100;
 
     struct Challenge {
         address creator;
@@ -32,12 +35,39 @@ contract Arena {
         address leader;
         uint256 bestScore;
         uint256 submissions;
+        /// @dev Every player who has scored, in first-submission
+        ///   order. The leaderboard sorts a copy of this in memory;
+        ///   keeping it unsorted makes `submit` O(1) no matter how
+        ///   many players a challenge attracts.
+        address[] players;
+        /// @dev Every scored submission in order; index i is the
+        ///   (i+1)-th submission. Failed submissions revert, so they
+        ///   never appear here — history only holds real scores.
+        Submission[] history;
+    }
+
+    /// @notice One scored submission, kept forever so a challenge's
+    ///   whole story is readable from chain state alone (events are
+    ///   cheaper, but a fresh client should not need an indexer to
+    ///   show who submitted what, when, and whether it mattered).
+    struct Submission {
+        address player;
+        address solution;
+        uint256 score;
+        uint64 timestamp;
+        bool personalBest;
+        bool newLeader;
     }
 
     Challenge[] private _challenges;
 
     /// @notice Best (lowest) score per challenge per player; 0 = none.
     mapping(uint256 challengeId => mapping(address player => uint256 score)) public bestOf;
+
+    /// @dev Submission number (1-based) at which each player's current
+    ///   best was set. Leaderboard ties break toward whoever reached
+    ///   the score first, matching the leader rule in {submit}.
+    mapping(uint256 challengeId => mapping(address player => uint256 seq)) private _bestSeq;
 
     event ChallengeCreated(
         uint256 indexed challengeId, address indexed creator, string title, uint256 vectors, uint256 deadline
@@ -123,8 +153,7 @@ contract Arena {
     ///   keep the earlier leader.
     /// @return score Total measured gas across all vectors.
     function submit(uint256 challengeId, address solution) external returns (uint256 score) {
-        if (challengeId >= _challenges.length) revert UnknownChallenge(challengeId);
-        Challenge storage c = _challenges[challengeId];
+        Challenge storage c = _challenge(challengeId);
         if (block.timestamp > c.deadline) revert ChallengeClosed(challengeId);
         if (solution.code.length == 0) revert SolutionNotContract();
 
@@ -135,15 +164,34 @@ contract Arena {
 
         c.submissions += 1;
         uint256 previousBest = bestOf[challengeId][msg.sender];
+        if (previousBest == 0) {
+            // First scored submission: join the player registry.
+            // bestOf is only ever written with a positive score, so
+            // zero reliably means "not registered yet".
+            c.players.push(msg.sender);
+        }
         bool personalBest = previousBest == 0 || score < previousBest;
         if (personalBest) {
             bestOf[challengeId][msg.sender] = score;
+            _bestSeq[challengeId][msg.sender] = c.submissions;
         }
         bool newLeader = c.leader == address(0) || score < c.bestScore;
         if (newLeader) {
             c.leader = msg.sender;
             c.bestScore = score;
         }
+
+        c.history
+            .push(
+                Submission({
+                    player: msg.sender,
+                    solution: solution,
+                    score: score,
+                    timestamp: uint64(block.timestamp),
+                    personalBest: personalBest,
+                    newLeader: newLeader
+                })
+            );
 
         emit SubmissionScored(challengeId, msg.sender, solution, score, personalBest, newLeader);
     }
@@ -202,8 +250,7 @@ contract Arena {
             uint256 submissions
         )
     {
-        if (challengeId >= _challenges.length) revert UnknownChallenge(challengeId);
-        Challenge storage c = _challenges[challengeId];
+        Challenge storage c = _challenge(challengeId);
         return
             (c.creator, c.title, c.inputs.length, c.gasCapPerVector, c.deadline, c.leader, c.bestScore, c.submissions);
     }
@@ -215,8 +262,155 @@ contract Arena {
         view
         returns (bytes memory input, bytes32 expectedReturnHash)
     {
-        if (challengeId >= _challenges.length) revert UnknownChallenge(challengeId);
-        Challenge storage c = _challenges[challengeId];
+        Challenge storage c = _challenge(challengeId);
         return (c.inputs[vector], c.expectedReturnHashes[vector]);
+    }
+
+    /// @notice How many distinct players have scored on a challenge.
+    function playerCount(uint256 challengeId) external view returns (uint256) {
+        return _challenge(challengeId).players.length;
+    }
+
+    /// @notice Players in first-submission order, one page at a time.
+    /// @dev `offset` past the end and `limit` 0 both return an empty
+    ///   page rather than reverting, so clients can page until empty.
+    function getPlayers(uint256 challengeId, uint256 offset, uint256 limit)
+        external
+        view
+        returns (address[] memory page)
+    {
+        address[] storage players = _challenge(challengeId).players;
+        uint256 count = _pageSize(players.length, offset, limit);
+        page = new address[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            page[i] = players[offset + i];
+        }
+    }
+
+    /// @notice How many scored submissions a challenge has recorded.
+    ///   Always equals the `submissions` count in {getChallenge}.
+    function historyCount(uint256 challengeId) external view returns (uint256) {
+        return _challenge(challengeId).history.length;
+    }
+
+    /// @notice One history entry by index (0 = first submission).
+    ///   Reverts with an out-of-bounds panic for a bad index, like
+    ///   any array read; use {historyCount} to bound it.
+    function getSubmission(uint256 challengeId, uint256 index) external view returns (Submission memory) {
+        return _challenge(challengeId).history[index];
+    }
+
+    /// @notice Submission history in chronological order, paged like
+    ///   {getPlayers}: empty page past the end, limit clamped.
+    function getHistory(uint256 challengeId, uint256 offset, uint256 limit)
+        external
+        view
+        returns (Submission[] memory page)
+    {
+        Submission[] storage history = _challenge(challengeId).history;
+        uint256 count = _pageSize(history.length, offset, limit);
+        page = new Submission[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            page[i] = history[offset + i];
+        }
+    }
+
+    /// @notice The leaderboard: players ranked by best score, lowest
+    ///   first, ties broken by who set their best earliest. Paged
+    ///   like {getPlayers}; `offset` 0 with a small limit is top-N.
+    /// @dev Sorting happens in memory inside this view, so `submit`
+    ///   stays O(1) and the sort cost falls on whoever reads the
+    ///   board (free via eth_call). Insertion sort is O(n^2) in the
+    ///   player count — fine for reading, and the reason this is a
+    ///   view and never called from a state-changing path.
+    function leaderboard(uint256 challengeId, uint256 offset, uint256 limit)
+        external
+        view
+        returns (address[] memory players, uint256[] memory scores)
+    {
+        Challenge storage c = _challenge(challengeId);
+        uint256 total = c.players.length;
+        uint256 count = _pageSize(total, offset, limit);
+        players = new address[](count);
+        scores = new uint256[](count);
+        if (count == 0) return (players, scores);
+
+        address[] memory ranked = new address[](total);
+        uint256[] memory rankedScores = new uint256[](total);
+        uint256[] memory rankedSeqs = new uint256[](total);
+        for (uint256 i = 0; i < total; ++i) {
+            address player = c.players[i];
+            ranked[i] = player;
+            rankedScores[i] = bestOf[challengeId][player];
+            rankedSeqs[i] = _bestSeq[challengeId][player];
+        }
+        for (uint256 i = 1; i < total; ++i) {
+            address player = ranked[i];
+            uint256 score = rankedScores[i];
+            uint256 seq = rankedSeqs[i];
+            uint256 j = i;
+            while (j > 0 && _ranksBefore(score, seq, rankedScores[j - 1], rankedSeqs[j - 1])) {
+                ranked[j] = ranked[j - 1];
+                rankedScores[j] = rankedScores[j - 1];
+                rankedSeqs[j] = rankedSeqs[j - 1];
+                --j;
+            }
+            ranked[j] = player;
+            rankedScores[j] = score;
+            rankedSeqs[j] = seq;
+        }
+        for (uint256 i = 0; i < count; ++i) {
+            players[i] = ranked[offset + i];
+            scores[i] = rankedScores[offset + i];
+        }
+    }
+
+    /// @notice One player's standing without reading the whole board:
+    ///   1-based rank in leaderboard order, their best score, and how
+    ///   much gas they must shave to match the leader (0 for the
+    ///   leader). A player who has never scored gets rank 0, score 0.
+    /// @dev Counts how many players rank strictly before this one —
+    ///   O(players) in a view, no sort needed for a single standing.
+    function rankOf(uint256 challengeId, address player)
+        external
+        view
+        returns (uint256 rank, uint256 score, uint256 gapToLeader)
+    {
+        Challenge storage c = _challenge(challengeId);
+        score = bestOf[challengeId][player];
+        if (score == 0) return (0, 0, 0);
+        uint256 seq = _bestSeq[challengeId][player];
+        rank = 1;
+        for (uint256 i = 0; i < c.players.length; ++i) {
+            address other = c.players[i];
+            if (other == player) continue;
+            if (_ranksBefore(bestOf[challengeId][other], _bestSeq[challengeId][other], score, seq)) {
+                ++rank;
+            }
+        }
+        gapToLeader = score - c.bestScore;
+    }
+
+    /// @dev Strict ranking order: lower score first, earlier best
+    ///   breaks a tie. Sequence numbers are unique per challenge, so
+    ///   the order is total — no two players ever compare equal.
+    function _ranksBefore(uint256 scoreA, uint256 seqA, uint256 scoreB, uint256 seqB) internal pure returns (bool) {
+        return scoreA < scoreB || (scoreA == scoreB && seqA < seqB);
+    }
+
+    /// @dev Entries in the page starting at `offset`: at most `limit`
+    ///   (clamped to {MAX_PAGE}) and never past `total`.
+    function _pageSize(uint256 total, uint256 offset, uint256 limit) internal pure returns (uint256) {
+        if (offset >= total || limit == 0) return 0;
+        if (limit > MAX_PAGE) limit = MAX_PAGE;
+        uint256 remaining = total - offset;
+        return limit < remaining ? limit : remaining;
+    }
+
+    /// @dev Storage pointer to a challenge, reverting for unknown ids
+    ///   so every entry point reports them the same way.
+    function _challenge(uint256 challengeId) internal view returns (Challenge storage c) {
+        if (challengeId >= _challenges.length) revert UnknownChallenge(challengeId);
+        c = _challenges[challengeId];
     }
 }
