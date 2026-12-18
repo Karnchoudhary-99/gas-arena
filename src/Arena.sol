@@ -136,6 +136,7 @@ contract Arena {
     error AlreadyFinalized(uint256 challengeId);
     error NothingToClaim(uint256 challengeId);
     error TransferFailed();
+    error ReentrantClaim();
 
     /// @notice The hash a creator registers for a vector whose correct
     ///   output is `output`: the arena hashes the raw returndata of
@@ -338,7 +339,7 @@ contract Arena {
     function _effectiveShares(Challenge storage c) internal view returns (uint16[] memory shares) {
         if (c.prizeSharesBps.length == 0) {
             shares = new uint16[](1);
-            shares[0] = uint16(BPS);
+            shares[0] = 10_000; // == BPS, as a literal to avoid a truncating cast
             return shares;
         }
         shares = new uint16[](c.prizeSharesBps.length);
@@ -405,7 +406,7 @@ contract Arena {
         _challenge(challengeId);
         uint256 amount = claimableOf[challengeId][msg.sender];
         if (amount == 0) revert NothingToClaim(challengeId);
-        if (_claimLock) revert TransferFailed();
+        if (_claimLock) revert ReentrantClaim();
         _claimLock = true;
         claimableOf[challengeId][msg.sender] = 0;
         (bool ok,) = msg.sender.call{value: amount}("");
