@@ -180,6 +180,7 @@ contract Arena {
     error ChallengeClosed(uint256 challengeId);
     error SolutionNotContract();
     error SolutionTooLarge(uint256 size);
+    error ProxySolution();
     error VectorFailed(uint256 vector);
     error WrongAnswer(uint256 vector);
     error ReturnTooLarge(uint256 vector);
@@ -201,6 +202,30 @@ contract Arena {
     error ChallengeAlreadyInSeason(uint256 challengeId);
     error ChallengeHasSubmissions(uint256 challengeId);
     error DeadlineAfterSeasonEnd(uint256 challengeId);
+
+    /// @notice True when `solution` is an EIP-1167 minimal proxy:
+    ///   45 bytes of forwarding code around a 20-byte implementation
+    ///   address. Proxies are rejected as solutions because the code
+    ///   that scored must be the code at the submitted address —
+    ///   a proxy's behaviour lives in another contract that its
+    ///   owner can point elsewhere (or whose own logic can change),
+    ///   so a score pinned to the proxy address would prove
+    ///   nothing about what runs there tomorrow. Clients can call
+    ///   this before submitting to fail fast with a clear reason.
+    function isMinimalProxy(address solution) public view returns (bool) {
+        bytes memory code = solution.code;
+        if (code.length != 45) return false;
+        // EIP-1167 runtime: prefix, implementation, suffix.
+        bytes memory prefix = hex"363d3d373d3d3d363d73";
+        bytes memory suffix = hex"5af43d82803e903d91602b57fd5bf3";
+        for (uint256 i = 0; i < prefix.length; ++i) {
+            if (code[i] != prefix[i]) return false;
+        }
+        for (uint256 i = 0; i < suffix.length; ++i) {
+            if (code[30 + i] != suffix[i]) return false;
+        }
+        return true;
+    }
 
     /// @notice The hash a creator registers for a vector whose correct
     ///   output is `output`: the arena hashes the raw returndata of
@@ -331,6 +356,7 @@ contract Arena {
         if (block.timestamp > c.deadline) revert ChallengeClosed(challengeId);
         if (solution.code.length == 0) revert SolutionNotContract();
         if (solution.code.length > MAX_SOLUTION_BYTES) revert SolutionTooLarge(solution.code.length);
+        if (isMinimalProxy(solution)) revert ProxySolution();
         uint256 expectedFee = bestOf[challengeId][msg.sender] == 0 ? c.entryFee : 0;
         if (msg.value != expectedFee) revert WrongEntryFee(expectedFee, msg.value);
 
