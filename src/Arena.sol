@@ -287,6 +287,34 @@ contract Arena {
         return found;
     }
 
+    /// @notice One-call anti-cheat report for a candidate solution,
+    ///   so a client can explain a rejection before the player
+    ///   pays for a reverting submission. `eligible` is exactly
+    ///   the bytecode gate {submit} applies (the vectors still
+    ///   have to pass, of course).
+    function inspectSolution(address solution)
+        external
+        view
+        returns (uint256 size, bytes32 codeHash, bool minimalProxy, uint8 forbidden, bool eligible)
+    {
+        size = solution.code.length;
+        codeHash = solution.codehash;
+        minimalProxy = isMinimalProxy(solution);
+        forbidden = forbiddenOpcode(solution);
+        eligible = size > 0 && size <= MAX_SOLUTION_BYTES && !minimalProxy && forbidden == 0;
+    }
+
+    /// @notice True when the code at a past submission's solution
+    ///   address is still byte-for-byte the code that scored.
+    ///   False means the address was upgraded or metamorphically
+    ///   redeployed after scoring — the recorded score stands as
+    ///   history, but nobody should trust that address to still
+    ///   be the solution that earned it.
+    function verifySubmissionCode(uint256 challengeId, uint256 index) external view returns (bool) {
+        Submission storage s = _challenge(challengeId).history[index];
+        return s.solution.codehash == s.codeHash;
+    }
+
     /// @notice The hash a creator registers for a vector whose correct
     ///   output is `output`: the arena hashes the raw returndata of
     ///   `solve`, which for a `bytes` return is `abi.encode(output)`.
