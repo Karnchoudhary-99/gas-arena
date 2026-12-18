@@ -340,6 +340,12 @@ contract Arena {
             // zero reliably means "not registered yet".
             c.players.push(msg.sender);
         }
+        if (previousBest == 0 && c.inSeason) {
+            // First score in this season: join its player registry,
+            // so standings include everyone who showed up — even a
+            // player who never reaches the points ranks.
+            _registerSeasonPlayer(c.seasonId, msg.sender);
+        }
         bool personalBest = previousBest == 0 || score < previousBest;
         if (personalBest) {
             bestOf[challengeId][msg.sender] = score;
@@ -557,6 +563,38 @@ contract Arena {
         if (rank == 9) return 2;
         if (rank == 10) return 1;
         return 0;
+    }
+
+    /// @dev Add a player to a season's registry on their first
+    ///   scored submission in any of its challenges. Later scores
+    ///   (same or another challenge) find the index already set and
+    ///   keep the original position — registry order is the final
+    ///   standings tie-break, so it must never move.
+    function _registerSeasonPlayer(uint256 seasonId, address player) internal {
+        if (_seasonPlayerIndex[seasonId][player] != 0) return;
+        Season storage s = _seasons[seasonId];
+        s.players.push(player);
+        _seasonPlayerIndex[seasonId][player] = s.players.length; // 1-based
+    }
+
+    /// @notice How many distinct players have scored in a season.
+    function seasonPlayerCount(uint256 seasonId) external view returns (uint256) {
+        return _season(seasonId).players.length;
+    }
+
+    /// @notice Season players in first-score order, paged like
+    ///   {getPlayers}: empty page past the end, limit clamped.
+    function getSeasonPlayers(uint256 seasonId, uint256 offset, uint256 limit)
+        external
+        view
+        returns (address[] memory page)
+    {
+        address[] storage players = _season(seasonId).players;
+        uint256 count = _pageSize(players.length, offset, limit);
+        page = new address[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            page[i] = players[offset + i];
+        }
     }
 
     /// @notice Which season a challenge belongs to, if any.
