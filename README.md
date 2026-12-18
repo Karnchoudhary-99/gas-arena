@@ -26,7 +26,11 @@ state itself, so nobody has to trust a scoreboard server.
       first scored submission (improvements free), basis-point split
       for top ranks with renormalization and dust-to-rank-1,
       pull-based claims after the deadline
-- [ ] Seasons: recurring challenges with cross-challenge standings
+- [x] Seasons: a creator's series of challenges with championship
+      points (25/18/15/…/1 for ranks 1–10) awarded at finalization,
+      cross-challenge standings with wins and first-score
+      tie-breaks, and a champion decided only once the season ends
+      and every challenge has settled
 - [ ] Anti-cheat depth: bytecode-size limits, fresh-deployment
       requirement, hidden-vector commit/reveal rounds
 - [ ] Deploy + demo script (local anvil walkthrough)
@@ -71,10 +75,24 @@ the whole pool always pays out), and winners pull their prize with
 spec, including the no-players creator refund and why forced ETH
 is never counted.
 
+## Seasons
+
+A creator can group their challenges into a season
+(`createSeason`, then `attachToSeason` before anyone scores and
+with the challenge deadline inside the season window). Finishers
+earn fixed championship points — 25 for a win down to 1 for tenth,
+the same for free and paid challenges — awarded when each
+challenge finalizes, in the same settlement as its prizes.
+`seasonStandings` ranks players by points, then wins, then who
+scored in the season first; `seasonChampion` only reports the
+title as decided once the season has ended and every attached
+challenge has finalized. See [docs/seasons.md](docs/seasons.md)
+for the full spec.
+
 ## Try it
 
 ```bash
 forge test                  # unit + fuzz tests
 forge build                 # compile
-forge script script/Demo.s.sol   # naive vs optimized, scored live, prizes settled
+forge script script/Demo.s.sol   # naive vs optimized, scored live, prizes + season settled
 ```
