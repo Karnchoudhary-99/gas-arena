@@ -151,7 +151,7 @@ contract Arena {
     /// @dev One measured `staticcall`. The returndata size is checked
     ///   before copying so a solution returning megabytes cannot make
     ///   the arena pay unbounded copy gas beyond the vector's cap.
-    function _runVector(Challenge storage c, address solution, uint256 vector) internal returns (uint256 used) {
+    function _runVector(Challenge storage c, address solution, uint256 vector) internal view returns (uint256 used) {
         bytes memory callData = abi.encodeCall(ISolution.solve, (c.inputs[vector]));
         uint256 gasCap = c.gasCapPerVector;
         bool ok;
