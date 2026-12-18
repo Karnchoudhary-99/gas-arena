@@ -422,7 +422,11 @@ contract Arena {
     ///   players under a 50/30/20 split take 62.5/37.5), so the
     ///   whole pool is always paid to the people who showed up.
     ///   Integer-division dust goes to rank 1, so claimable always
-    ///   sums to the pool to the wei. With no players at all the
+    ///   sums to the pool to the wei. If the challenge belongs to a
+    ///   season, championship points land in the same call (see
+    ///   {_awardSeasonPoints}) — one settlement moment for prizes
+    ///   and standings alike, and the once-only flag above is what
+    ///   makes double-awarding impossible. With no players at all the
     ///   pool is claimable by the creator — entry fees cannot exist
     ///   without a scored submission, so this only ever returns
     ///   seed and sponsor money, which sponsors accept by topping
@@ -456,7 +460,26 @@ contract Arena {
         // Dust from the divisions above: rank 1 takes the remainder
         // so no wei is stranded in the arena.
         if (assigned < pool) claimableOf[challengeId][ranked[0]] += pool - assigned;
+        if (c.inSeason) _awardSeasonPoints(c.seasonId, challengeId, ranked);
         emit ChallengeFinalized(challengeId, pool, paidRanks);
+    }
+
+    /// @dev Award championship points for a finalized season
+    ///   challenge: the top {MAX_POINTS_RANK} finishers in final
+    ///   leaderboard order earn {pointsForRank}, rank 1 also counts
+    ///   a win. Called only from {finalize}, whose once-only flag
+    ///   guarantees a challenge can never award twice. Points are
+    ///   awarded whether or not the challenge carried a prize pool
+    ///   — a free challenge is worth the same championship points
+    ///   as a paid one.
+    function _awardSeasonPoints(uint256 seasonId, uint256 challengeId, address[] memory ranked) internal {
+        uint256 scoring = ranked.length < MAX_POINTS_RANK ? ranked.length : MAX_POINTS_RANK;
+        for (uint256 i = 0; i < scoring; ++i) {
+            uint256 points = pointsForRank(i + 1);
+            seasonPointsOf[seasonId][ranked[i]] += points;
+            if (i == 0) seasonWinsOf[seasonId][ranked[i]] += 1;
+            emit SeasonPointsAwarded(seasonId, challengeId, ranked[i], i + 1, points);
+        }
     }
 
     /// @notice Withdraw your prize for a finalized challenge.
