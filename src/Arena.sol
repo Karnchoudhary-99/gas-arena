@@ -35,6 +35,12 @@ contract Arena {
     uint256 public constant MAX_SEASON_CHALLENGES = 64;
     /// @notice Deepest finishing rank that earns season points.
     uint256 public constant MAX_POINTS_RANK = 10;
+    /// @notice Largest solution bytecode the arena will score: the
+    ///   EIP-170 contract-size limit. A bigger "solution" could only
+    ///   exist via test cheatcodes or a chain without EIP-170, and
+    ///   unbounded code would make the anti-cheat bytecode scan in
+    ///   {submit} unbounded too — the cap keeps both honest.
+    uint256 public constant MAX_SOLUTION_BYTES = 24_576;
 
     struct Challenge {
         address creator;
@@ -173,6 +179,7 @@ contract Arena {
     error UnknownChallenge(uint256 challengeId);
     error ChallengeClosed(uint256 challengeId);
     error SolutionNotContract();
+    error SolutionTooLarge(uint256 size);
     error VectorFailed(uint256 vector);
     error WrongAnswer(uint256 vector);
     error ReturnTooLarge(uint256 vector);
@@ -323,6 +330,7 @@ contract Arena {
         Challenge storage c = _challenge(challengeId);
         if (block.timestamp > c.deadline) revert ChallengeClosed(challengeId);
         if (solution.code.length == 0) revert SolutionNotContract();
+        if (solution.code.length > MAX_SOLUTION_BYTES) revert SolutionTooLarge(solution.code.length);
         uint256 expectedFee = bestOf[challengeId][msg.sender] == 0 ? c.entryFee : 0;
         if (msg.value != expectedFee) revert WrongEntryFee(expectedFee, msg.value);
 
