@@ -29,6 +29,12 @@ contract Arena {
     uint256 public constant MAX_PRIZE_RANKS = 10;
     /// @notice Basis-point denominator for prize shares (10000 = 100%).
     uint256 public constant BPS = 10_000;
+    /// @notice Most challenges one season may hold. Standings and
+    ///   finalization walk season state, so the bound keeps every
+    ///   season operation's cost predictable forever.
+    uint256 public constant MAX_SEASON_CHALLENGES = 64;
+    /// @notice Deepest finishing rank that earns season points.
+    uint256 public constant MAX_POINTS_RANK = 10;
 
     struct Challenge {
         address creator;
@@ -65,6 +71,29 @@ contract Arena {
         /// @notice True once the pool has been split into claimable
         ///   balances; finalization happens exactly once.
         bool finalized;
+        /// @notice Season this challenge belongs to, meaningful only
+        ///   when `inSeason` is true (season ids start at 0, so the
+        ///   flag is what separates "season 0" from "no season").
+        uint256 seasonId;
+        bool inSeason;
+    }
+
+    /// @notice A season: a creator's series of challenges whose
+    ///   finishers earn championship points, so a player who is
+    ///   consistently near the top outranks a one-challenge winner.
+    struct Season {
+        address creator;
+        string title;
+        /// @notice Unix time the season ends. Every attached
+        ///   challenge must have its deadline at or before this, so
+        ///   the whole series settles inside the season window.
+        uint256 endsAt;
+        /// @dev Attached challenges in attach order.
+        uint256[] challengeIds;
+        /// @dev Every player who has scored in a season challenge,
+        ///   in first-score order. Standings sort a copy in memory;
+        ///   the stored order is the final tie-break.
+        address[] players;
     }
 
     /// @notice One scored submission, kept forever so a challenge's
@@ -81,6 +110,7 @@ contract Arena {
     }
 
     Challenge[] private _challenges;
+    Season[] private _seasons;
 
     /// @notice Best (lowest) score per challenge per player; 0 = none.
     mapping(uint256 challengeId => mapping(address player => uint256 score)) public bestOf;
@@ -94,6 +124,19 @@ contract Arena {
     ///   zeroed by {claimPrize} before any transfer.
     mapping(uint256 challengeId => mapping(address player => uint256 amount)) public claimableOf;
 
+    /// @notice Championship points per season per player, awarded
+    ///   when a season challenge finalizes (see {pointsForRank}).
+    mapping(uint256 seasonId => mapping(address player => uint256 points)) public seasonPointsOf;
+
+    /// @notice Challenge wins (rank 1 finishes) per season per
+    ///   player; the first standings tie-break after points.
+    mapping(uint256 seasonId => mapping(address player => uint256 wins)) public seasonWinsOf;
+
+    /// @dev 1-based position in the season's player registry;
+    ///   0 = never scored in this season. Doubles as the seen-check
+    ///   when registering and the last standings tie-break.
+    mapping(uint256 seasonId => mapping(address player => uint256 indexPlusOne)) private _seasonPlayerIndex;
+
     /// @dev Reentrancy mutex for {claimPrize}, the arena's only
     ///   outbound transfer. Claimable is also zeroed before paying,
     ///   so the guard is defence in depth, not the only line.
@@ -105,6 +148,11 @@ contract Arena {
     event PrizeAdded(uint256 indexed challengeId, address indexed sponsor, uint256 amount, uint256 prizePool);
     event ChallengeFinalized(uint256 indexed challengeId, uint256 prizePool, uint256 paidRanks);
     event PrizeClaimed(uint256 indexed challengeId, address indexed player, uint256 amount);
+    event SeasonCreated(uint256 indexed seasonId, address indexed creator, string title, uint256 endsAt);
+    event ChallengeAttachedToSeason(uint256 indexed seasonId, uint256 indexed challengeId);
+    event SeasonPointsAwarded(
+        uint256 indexed seasonId, uint256 indexed challengeId, address indexed player, uint256 rank, uint256 points
+    );
     event SubmissionScored(
         uint256 indexed challengeId,
         address indexed player,
@@ -137,6 +185,15 @@ contract Arena {
     error NothingToClaim(uint256 challengeId);
     error TransferFailed();
     error ReentrantClaim();
+    error UnknownSeason(uint256 seasonId);
+    error SeasonEndInPast();
+    error SeasonEnded(uint256 seasonId);
+    error SeasonFull(uint256 seasonId);
+    error NotSeasonCreator(uint256 seasonId);
+    error NotChallengeCreator(uint256 challengeId);
+    error ChallengeAlreadyInSeason(uint256 challengeId);
+    error ChallengeHasSubmissions(uint256 challengeId);
+    error DeadlineAfterSeasonEnd(uint256 challengeId);
 
     /// @notice The hash a creator registers for a vector whose correct
     ///   output is `output`: the arena hashes the raw returndata of
@@ -415,6 +472,46 @@ contract Arena {
         emit PrizeClaimed(challengeId, msg.sender, amount);
     }
 
+    /// @notice Open a season: a named series of your challenges
+    ///   whose finishers earn championship points (see
+    ///   {pointsForRank}). Attach challenges with {attachToSeason}
+    ///   before anyone scores on them; points land when each
+    ///   challenge finalizes, at the same settlement moment as its
+    ///   prizes, so standings never move on provisional scores.
+    /// @param title Human-readable season name.
+    /// @param endsAt Unix time the season ends; attached challenges
+    ///   must have deadlines at or before it.
+    /// @return seasonId The new season's id (sequential from 0).
+    function createSeason(string calldata title, uint256 endsAt) external returns (uint256 seasonId) {
+        uint256 titleBytes = bytes(title).length;
+        if (titleBytes == 0) revert EmptyTitle();
+        if (titleBytes > MAX_TITLE_BYTES) revert TitleTooLong();
+        if (endsAt <= block.timestamp) revert SeasonEndInPast();
+
+        seasonId = _seasons.length;
+        Season storage s = _seasons.push();
+        s.creator = msg.sender;
+        s.title = title;
+        s.endsAt = endsAt;
+        emit SeasonCreated(seasonId, s.creator, s.title, s.endsAt);
+    }
+
+    /// @notice Number of seasons ever created.
+    function seasonCount() external view returns (uint256) {
+        return _seasons.length;
+    }
+
+    /// @notice Season summary: creator, title, end time, and how
+    ///   many challenges and players it holds so far.
+    function getSeason(uint256 seasonId)
+        external
+        view
+        returns (address creator, string memory title, uint256 endsAt, uint256 challenges, uint256 players)
+    {
+        Season storage s = _season(seasonId);
+        return (s.creator, s.title, s.endsAt, s.challengeIds.length, s.players.length);
+    }
+
     /// @dev One measured `staticcall`. The returndata size is checked
     ///   before copying so a solution returning megabytes cannot make
     ///   the arena pay unbounded copy gas beyond the vector's cap.
@@ -644,5 +741,12 @@ contract Arena {
     function _challenge(uint256 challengeId) internal view returns (Challenge storage c) {
         if (challengeId >= _challenges.length) revert UnknownChallenge(challengeId);
         c = _challenges[challengeId];
+    }
+
+    /// @dev Storage pointer to a season, reverting for unknown ids
+    ///   so every entry point reports them the same way.
+    function _season(uint256 seasonId) internal view returns (Season storage s) {
+        if (seasonId >= _seasons.length) revert UnknownSeason(seasonId);
+        s = _seasons[seasonId];
     }
 }
