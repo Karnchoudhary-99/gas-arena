@@ -21,6 +21,9 @@ contract Arena {
     uint256 public constant MAX_INPUT_BYTES = 8192;
     uint256 public constant MAX_RETURN_BYTES = 8192;
     uint256 public constant MAX_TITLE_BYTES = 128;
+    /// @notice Largest page any list view returns in one call; bigger
+    ///   limits are clamped, so a view's cost stays predictable.
+    uint256 public constant MAX_PAGE = 100;
 
     struct Challenge {
         address creator;
@@ -32,6 +35,11 @@ contract Arena {
         address leader;
         uint256 bestScore;
         uint256 submissions;
+        /// @dev Every player who has scored, in first-submission
+        ///   order. The leaderboard sorts a copy of this in memory;
+        ///   keeping it unsorted makes `submit` O(1) no matter how
+        ///   many players a challenge attracts.
+        address[] players;
     }
 
     Challenge[] private _challenges;
@@ -134,6 +142,12 @@ contract Arena {
 
         c.submissions += 1;
         uint256 previousBest = bestOf[challengeId][msg.sender];
+        if (previousBest == 0) {
+            // First scored submission: join the player registry.
+            // bestOf is only ever written with a positive score, so
+            // zero reliably means "not registered yet".
+            c.players.push(msg.sender);
+        }
         bool personalBest = previousBest == 0 || score < previousBest;
         if (personalBest) {
             bestOf[challengeId][msg.sender] = score;
@@ -215,6 +229,36 @@ contract Arena {
     {
         Challenge storage c = _challenge(challengeId);
         return (c.inputs[vector], c.expectedReturnHashes[vector]);
+    }
+
+    /// @notice How many distinct players have scored on a challenge.
+    function playerCount(uint256 challengeId) external view returns (uint256) {
+        return _challenge(challengeId).players.length;
+    }
+
+    /// @notice Players in first-submission order, one page at a time.
+    /// @dev `offset` past the end and `limit` 0 both return an empty
+    ///   page rather than reverting, so clients can page until empty.
+    function getPlayers(uint256 challengeId, uint256 offset, uint256 limit)
+        external
+        view
+        returns (address[] memory page)
+    {
+        address[] storage players = _challenge(challengeId).players;
+        uint256 count = _pageSize(players.length, offset, limit);
+        page = new address[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            page[i] = players[offset + i];
+        }
+    }
+
+    /// @dev Entries in the page starting at `offset`: at most `limit`
+    ///   (clamped to {MAX_PAGE}) and never past `total`.
+    function _pageSize(uint256 total, uint256 offset, uint256 limit) internal pure returns (uint256) {
+        if (offset >= total || limit == 0) return 0;
+        if (limit > MAX_PAGE) limit = MAX_PAGE;
+        uint256 remaining = total - offset;
+        return limit < remaining ? limit : remaining;
     }
 
     /// @dev Storage pointer to a challenge, reverting for unknown ids
