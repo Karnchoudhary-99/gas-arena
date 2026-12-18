@@ -554,4 +554,57 @@ contract SeasonsTest is Test {
             assertEq(rank, i + 1);
         }
     }
+
+    function testSeasonChampionLifecycle() public {
+        uint256 seasonId = arena.createSeason("Season 1", block.timestamp + 7 days);
+        uint256 first = _challenge(block.timestamp + 1 days);
+        uint256 second = _challenge(block.timestamp + 7 days);
+        arena.attachToSeason(seasonId, first);
+        arena.attachToSeason(seasonId, second);
+        vm.prank(bob);
+        arena.submit(first, address(optimized));
+        vm.prank(alice);
+        arena.submit(first, address(naive));
+
+        // Mid-season: provisional leader, not decided.
+        (address champion, uint256 points, bool decided) = arena.seasonChampion(seasonId);
+        assertEq(champion, bob);
+        assertEq(points, 0);
+        assertFalse(decided);
+
+        vm.warp(block.timestamp + 1 days + 1);
+        arena.finalize(first);
+        (champion, points, decided) = arena.seasonChampion(seasonId);
+        assertEq(champion, bob);
+        assertEq(points, 25);
+        assertFalse(decided);
+
+        // Season over but second challenge unfinalized: its points
+        // could still move the board, so still not decided.
+        vm.warp(block.timestamp + 7 days);
+        (,, decided) = arena.seasonChampion(seasonId);
+        assertFalse(decided);
+
+        arena.finalize(second);
+        (champion, points, decided) = arena.seasonChampion(seasonId);
+        assertEq(champion, bob);
+        assertEq(points, 25);
+        assertTrue(decided);
+    }
+
+    function testSeasonChampionEmptySeason() public {
+        uint256 seasonId = arena.createSeason("Empty", block.timestamp + 7 days);
+        (address champion, uint256 points, bool decided) = arena.seasonChampion(seasonId);
+        assertEq(champion, address(0));
+        assertEq(points, 0);
+        assertFalse(decided);
+
+        vm.warp(block.timestamp + 7 days + 1);
+        (champion,, decided) = arena.seasonChampion(seasonId);
+        assertEq(champion, address(0));
+        assertTrue(decided);
+
+        vm.expectRevert(abi.encodeWithSelector(Arena.UnknownSeason.selector, 42));
+        arena.seasonChampion(42);
+    }
 }
