@@ -335,8 +335,25 @@ contract Arena {
         scores = new uint256[](count);
         if (count == 0) return (players, scores);
 
-        address[] memory ranked = new address[](total);
-        uint256[] memory rankedScores = new uint256[](total);
+        (address[] memory ranked, uint256[] memory rankedScores) = _ranked(challengeId, c);
+        for (uint256 i = 0; i < count; ++i) {
+            players[i] = ranked[offset + i];
+            scores[i] = rankedScores[offset + i];
+        }
+    }
+
+    /// @dev Every player in leaderboard order with their best score.
+    ///   Shared by {leaderboard} (a view) and prize finalization,
+    ///   which must pay exactly the order the board shows — one
+    ///   implementation, so the two can never disagree.
+    function _ranked(uint256 challengeId, Challenge storage c)
+        internal
+        view
+        returns (address[] memory ranked, uint256[] memory rankedScores)
+    {
+        uint256 total = c.players.length;
+        ranked = new address[](total);
+        rankedScores = new uint256[](total);
         uint256[] memory rankedSeqs = new uint256[](total);
         for (uint256 i = 0; i < total; ++i) {
             address player = c.players[i];
@@ -358,10 +375,6 @@ contract Arena {
             ranked[j] = player;
             rankedScores[j] = score;
             rankedSeqs[j] = seq;
-        }
-        for (uint256 i = 0; i < count; ++i) {
-            players[i] = ranked[offset + i];
-            scores[i] = rankedScores[offset + i];
         }
     }
 
