@@ -13,11 +13,12 @@ state itself, so nobody has to trust a scoreboard server.
 ## Roadmap
 
 - [x] Project scaffold (Foundry, pinned solc, forge-std, CI)
-- [ ] Arena core: create challenges from test vectors, submit a
+- [x] Arena core: create challenges from test vectors, submit a
       solution contract, score by measured gas, best-per-player and
       overall leader tracking
-- [ ] Example challenges with naive vs optimized solutions showing the
-      gas gap the arena measures
+- [x] Example challenge with naive vs optimized solutions showing the
+      gas gap the arena measures (SumArray: 20249 vs 6269 gas in the
+      demo script)
 - [ ] Leaderboard views (top-N with paging) and per-challenge history
 - [ ] Seasons and prizes: entry fees, prize pool split for top ranks
 - [ ] Anti-cheat depth: bytecode-size limits, fresh-deployment
@@ -51,6 +52,7 @@ limits (what gas measurement does and does not prove).
 ## Try it
 
 ```bash
-forge test        # unit + fuzz tests
-forge build       # compile
+forge test                  # unit + fuzz tests
+forge build                 # compile
+forge script script/Demo.s.sol   # naive vs optimized, scored live
 ```
