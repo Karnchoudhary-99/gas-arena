@@ -31,6 +31,60 @@ contract WrongSumSolution is ISolution {
     }
 }
 
+/// @dev Wins prizes as a contract and tries to claim a second
+///   challenge's prize from inside the first claim's transfer.
+contract ReentrantClaimer {
+    Arena internal arena;
+    uint256 public secondChallenge;
+    bool public reentryBlocked;
+
+    constructor(Arena arena_) {
+        arena = arena_;
+    }
+
+    function enter(uint256 challengeId, address solution) external {
+        arena.submit(challengeId, solution);
+    }
+
+    function claim(uint256 challengeId, uint256 secondChallenge_) external {
+        secondChallenge = secondChallenge_;
+        arena.claimPrize(challengeId);
+    }
+
+    receive() external payable {
+        if (secondChallenge == type(uint256).max) return;
+        uint256 target = secondChallenge;
+        secondChallenge = type(uint256).max;
+        try arena.claimPrize(target) {
+            reentryBlocked = false;
+        } catch {
+            reentryBlocked = true;
+        }
+    }
+}
+
+/// @dev A winner whose address rejects ETH: its claim must fail
+///   without touching anyone else's prize or its own balance.
+contract RejectingClaimer {
+    Arena internal arena;
+
+    constructor(Arena arena_) {
+        arena = arena_;
+    }
+
+    function enter(uint256 challengeId, address solution) external {
+        arena.submit(challengeId, solution);
+    }
+
+    function claim(uint256 challengeId) external {
+        arena.claimPrize(challengeId);
+    }
+
+    receive() external payable {
+        revert("no ETH");
+    }
+}
+
 contract PrizesTest is Test {
     Arena internal arena;
     SumArrayNaive internal naive;
@@ -195,5 +249,168 @@ contract PrizesTest is Test {
         vm.prank(sponsor);
         vm.expectRevert(abi.encodeWithSelector(Arena.PrizeClosed.selector, id));
         arena.addPrize{value: 1 ether}(id);
+    }
+
+    /// @dev Three ranked players: bob (optimized) < alice (naive) <
+    ///   carol (slow), all entered with the fee paid.
+    function _threeRankedPlayers(uint256 id) internal {
+        vm.prank(bob);
+        arena.submit{value: ENTRY_FEE}(id, address(optimized));
+        vm.prank(alice);
+        arena.submit{value: ENTRY_FEE}(id, address(naive));
+        vm.prank(carol);
+        arena.submit{value: ENTRY_FEE}(id, address(slow));
+        (address[] memory players,) = arena.leaderboard(id, 0, 3);
+        assertEq(players[0], bob);
+        assertEq(players[1], alice);
+        assertEq(players[2], carol);
+    }
+
+    function testFinalizeSplitsPoolByShares() public {
+        uint256 id = _prizeChallenge(ENTRY_FEE, _shares(5000, 3000, 2000), SEED);
+        _threeRankedPlayers(id);
+        uint256 pool = SEED + 3 * ENTRY_FEE;
+
+        vm.expectRevert(abi.encodeWithSelector(Arena.ChallengeNotEnded.selector, id));
+        arena.finalize(id);
+
+        vm.warp(block.timestamp + 1 days + 1);
+        arena.finalize(id);
+        assertEq(arena.claimableOf(id, bob), (pool * 5000) / 10_000);
+        assertEq(arena.claimableOf(id, alice), (pool * 3000) / 10_000);
+        assertEq(arena.claimableOf(id, carol), (pool * 2000) / 10_000);
+        (, uint256 storedPool, bool finalized,) = arena.getPrizeInfo(id);
+        assertEq(storedPool, pool);
+        assertTrue(finalized);
+
+        vm.expectRevert(abi.encodeWithSelector(Arena.AlreadyFinalized.selector, id));
+        arena.finalize(id);
+    }
+
+    function testFinalizeDustGoesToRankOne() public {
+        // 100 wei under 3333/3333/3334 divides to 33/33/33; the
+        // remaining wei must land with rank 1, not strand.
+        uint256 id = _prizeChallenge(0, _shares(3333, 3333, 3334), 100);
+        vm.prank(bob);
+        arena.submit(id, address(optimized));
+        vm.prank(alice);
+        arena.submit(id, address(naive));
+        vm.prank(carol);
+        arena.submit(id, address(slow));
+        vm.warp(block.timestamp + 1 days + 1);
+        arena.finalize(id);
+        assertEq(arena.claimableOf(id, bob), 34);
+        assertEq(arena.claimableOf(id, alice), 33);
+        assertEq(arena.claimableOf(id, carol), 33);
+    }
+
+    function testFewerPlayersThanRanksRenormalizes() public {
+        // Two players under 50/30/20: filled shares 5000+3000
+        // renormalize, so 800 wei pays 500/300, not 400/240 with
+        // 160 stranded.
+        uint256 id = _prizeChallenge(0, _shares(5000, 3000, 2000), 800);
+        vm.prank(bob);
+        arena.submit(id, address(optimized));
+        vm.prank(alice);
+        arena.submit(id, address(naive));
+        vm.warp(block.timestamp + 1 days + 1);
+        arena.finalize(id);
+        assertEq(arena.claimableOf(id, bob), 500);
+        assertEq(arena.claimableOf(id, alice), 300);
+    }
+
+    function testWinnerTakeAllPaysOnlyLeader() public {
+        uint256 id = _prizeChallenge(0, new uint16[](0), SEED);
+        vm.prank(bob);
+        arena.submit(id, address(optimized));
+        vm.prank(alice);
+        arena.submit(id, address(naive));
+        vm.warp(block.timestamp + 1 days + 1);
+        arena.finalize(id);
+        assertEq(arena.claimableOf(id, bob), SEED);
+        assertEq(arena.claimableOf(id, alice), 0);
+    }
+
+    function testNoPlayersRefundsCreator() public {
+        uint256 id = _prizeChallenge(ENTRY_FEE, _shares(5000, 3000, 2000), SEED);
+        vm.prank(sponsor);
+        arena.addPrize{value: 0.5 ether}(id);
+        vm.warp(block.timestamp + 1 days + 1);
+        arena.finalize(id);
+        assertEq(arena.claimableOf(id, address(this)), SEED + 0.5 ether);
+        uint256 before = address(this).balance;
+        arena.claimPrize(id);
+        assertEq(address(this).balance, before + SEED + 0.5 ether);
+        assertEq(address(arena).balance, 0);
+    }
+
+    function testClaimPaysOnce() public {
+        uint256 id = _prizeChallenge(ENTRY_FEE, _shares(5000, 3000, 2000), SEED);
+        _threeRankedPlayers(id);
+
+        vm.prank(bob);
+        vm.expectRevert(abi.encodeWithSelector(Arena.NothingToClaim.selector, id));
+        arena.claimPrize(id);
+
+        vm.warp(block.timestamp + 1 days + 1);
+        arena.finalize(id);
+        uint256 prize = arena.claimableOf(id, bob);
+        uint256 before = bob.balance;
+        vm.prank(bob);
+        arena.claimPrize(id);
+        assertEq(bob.balance, before + prize);
+        assertEq(arena.claimableOf(id, bob), 0);
+
+        vm.prank(bob);
+        vm.expectRevert(abi.encodeWithSelector(Arena.NothingToClaim.selector, id));
+        arena.claimPrize(id);
+
+        vm.prank(sponsor);
+        vm.expectRevert(abi.encodeWithSelector(Arena.NothingToClaim.selector, id));
+        arena.claimPrize(id);
+    }
+
+    function testReentrantClaimBlocked() public {
+        ReentrantClaimer claimer = new ReentrantClaimer(arena);
+        uint256 first = _prizeChallenge(0, new uint16[](0), SEED);
+        uint256 second = _prizeChallenge(0, new uint16[](0), SEED);
+        claimer.enter(first, address(optimized));
+        claimer.enter(second, address(optimized));
+        vm.warp(block.timestamp + 1 days + 1);
+        arena.finalize(first);
+        arena.finalize(second);
+
+        claimer.claim(first, second);
+        assertTrue(claimer.reentryBlocked());
+        assertEq(address(claimer).balance, SEED);
+        // The second prize survived the blocked reentry untouched.
+        assertEq(arena.claimableOf(second, address(claimer)), SEED);
+        claimer.claim(second, type(uint256).max);
+        assertEq(address(claimer).balance, 2 * SEED);
+    }
+
+    function testRejectingWinnerKeepsBalance() public {
+        RejectingClaimer claimer = new RejectingClaimer(arena);
+        uint256 id = _prizeChallenge(0, new uint16[](0), SEED);
+        claimer.enter(id, address(optimized));
+        vm.prank(alice);
+        arena.submit(id, address(naive));
+        vm.warp(block.timestamp + 1 days + 1);
+        arena.finalize(id);
+        vm.expectRevert(Arena.TransferFailed.selector);
+        claimer.claim(id);
+        assertEq(arena.claimableOf(id, address(claimer)), SEED);
+    }
+
+    function testFuzzFinalizeConservesPool(uint256 seed) public {
+        seed = bound(seed, 0, 50 ether);
+        uint256 id = _prizeChallenge(ENTRY_FEE, _shares(3333, 3333, 3334), seed);
+        _threeRankedPlayers(id);
+        uint256 pool = seed + 3 * ENTRY_FEE;
+        vm.warp(block.timestamp + 1 days + 1);
+        arena.finalize(id);
+        uint256 total = arena.claimableOf(id, bob) + arena.claimableOf(id, alice) + arena.claimableOf(id, carol);
+        assertEq(total, pool);
+        assertEq(address(arena).balance, pool);
     }
 }
