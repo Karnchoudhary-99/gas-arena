@@ -221,4 +221,30 @@ contract AntiCheatTest is Test {
         assertEq(leader, alice);
         assertEq(arena.getSubmission(challengeId, 0).codeHash, arena.getSubmission(challengeId, 1).codeHash);
     }
+
+    function testGasCapAtCeilingAccepted() public {
+        bytes[] memory inputs = new bytes[](1);
+        inputs[0] = bytes("x");
+        bytes32[] memory expected = new bytes32[](1);
+        expected[0] = arena.expectedHash(abi.encode(uint256(6)));
+        uint256 id = arena.createChallenge(
+            "Max cap", inputs, expected, arena.MAX_GAS_CAP_PER_VECTOR(), block.timestamp + 1 days
+        );
+        address solution = _etch(RETURNS_SIX);
+        vm.prank(alice);
+        assertGt(arena.submit(id, solution), 0);
+    }
+
+    function testGasCapOverCeilingReverts() public {
+        bytes[] memory inputs = new bytes[](1);
+        inputs[0] = bytes("x");
+        bytes32[] memory expected = new bytes32[](1);
+        expected[0] = arena.expectedHash(abi.encode(uint256(6)));
+        uint256 cap = arena.MAX_GAS_CAP_PER_VECTOR() + 1;
+        vm.expectRevert(abi.encodeWithSelector(Arena.GasCapTooLarge.selector, cap));
+        arena.createChallenge("Too much", inputs, expected, cap, block.timestamp + 1 days);
+        // The prize overload shares the same creation path.
+        vm.expectRevert(abi.encodeWithSelector(Arena.GasCapTooLarge.selector, cap));
+        arena.createChallenge("Too much", inputs, expected, cap, block.timestamp + 1 days, 0, new uint16[](0));
+    }
 }
