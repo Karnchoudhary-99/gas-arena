@@ -279,4 +279,98 @@ contract SeasonsTest is Test {
         vm.expectRevert(abi.encodeWithSelector(Arena.UnknownSeason.selector, 7));
         arena.getSeasonPlayers(7, 0, 10);
     }
+
+    function testPointsAwardedAtFinalize() public {
+        (uint256 seasonId, uint256 challengeId) = _seasonChallenge();
+        // bob optimized < alice naive < carol slow: ranks 1/2/3.
+        vm.prank(alice);
+        arena.submit(challengeId, address(naive));
+        vm.prank(bob);
+        arena.submit(challengeId, address(optimized));
+        vm.prank(carol);
+        arena.submit(challengeId, address(slow));
+
+        // Nothing before settlement: standings never move early.
+        assertEq(arena.seasonPointsOf(seasonId, bob), 0);
+
+        vm.warp(block.timestamp + 1 days + 1);
+        vm.expectEmit(true, true, true, true);
+        emit Arena.SeasonPointsAwarded(seasonId, challengeId, bob, 1, 25);
+        arena.finalize(challengeId);
+
+        assertEq(arena.seasonPointsOf(seasonId, bob), 25);
+        assertEq(arena.seasonPointsOf(seasonId, alice), 18);
+        assertEq(arena.seasonPointsOf(seasonId, carol), 15);
+        assertEq(arena.seasonWinsOf(seasonId, bob), 1);
+        assertEq(arena.seasonWinsOf(seasonId, alice), 0);
+
+        // Finalize is once-only, so points can never double-award.
+        vm.expectRevert(abi.encodeWithSelector(Arena.AlreadyFinalized.selector, challengeId));
+        arena.finalize(challengeId);
+        assertEq(arena.seasonPointsOf(seasonId, bob), 25);
+    }
+
+    function testPointsAccumulateAcrossChallenges() public {
+        (uint256 seasonId, uint256 first) = _seasonChallenge();
+        uint256 second = _challenge(block.timestamp + 2 days);
+        arena.attachToSeason(seasonId, second);
+
+        // Challenge 1: bob wins, alice second. Challenge 2: alice
+        // wins, bob second. Tied on points and wins afterwards.
+        vm.prank(bob);
+        arena.submit(first, address(optimized));
+        vm.prank(alice);
+        arena.submit(first, address(naive));
+        vm.prank(alice);
+        arena.submit(second, address(optimized));
+        vm.prank(bob);
+        arena.submit(second, address(naive));
+
+        vm.warp(block.timestamp + 2 days + 1);
+        arena.finalize(first);
+        arena.finalize(second);
+
+        assertEq(arena.seasonPointsOf(seasonId, alice), 43);
+        assertEq(arena.seasonPointsOf(seasonId, bob), 43);
+        assertEq(arena.seasonWinsOf(seasonId, alice), 1);
+        assertEq(arena.seasonWinsOf(seasonId, bob), 1);
+    }
+
+    function testPointsStopAtRankTen() public {
+        (uint256 seasonId, uint256 challengeId) = _seasonChallenge();
+        // Twelve players, identical solution: earliest best ranks
+        // first, so submission order is the finishing order.
+        address[] memory players = new address[](12);
+        for (uint256 i = 0; i < 12; ++i) {
+            players[i] = makeAddr(string(abi.encodePacked("player", i)));
+            vm.prank(players[i]);
+            arena.submit(challengeId, address(naive));
+        }
+        vm.warp(block.timestamp + 1 days + 1);
+        arena.finalize(challengeId);
+
+        assertEq(arena.seasonPointsOf(seasonId, players[0]), 25);
+        assertEq(arena.seasonPointsOf(seasonId, players[9]), 1);
+        assertEq(arena.seasonPointsOf(seasonId, players[10]), 0);
+        assertEq(arena.seasonPointsOf(seasonId, players[11]), 0);
+        // Everyone is registered, points or not.
+        assertEq(arena.seasonPlayerCount(seasonId), 12);
+    }
+
+    function testNoSeasonNoPointsAndEmptyChallenge() public {
+        uint256 seasonId = _season();
+        // A challenge outside any season finalizes without points.
+        uint256 outside = _challenge(block.timestamp + 1 days);
+        vm.prank(alice);
+        arena.submit(outside, address(optimized));
+        // A season challenge nobody entered finalizes cleanly too.
+        uint256 empty = _challenge(block.timestamp + 1 days);
+        arena.attachToSeason(seasonId, empty);
+
+        vm.warp(block.timestamp + 1 days + 1);
+        arena.finalize(outside);
+        arena.finalize(empty);
+        assertEq(arena.seasonPointsOf(seasonId, alice), 0);
+        assertEq(arena.seasonPlayerCount(seasonId), 0);
+    }
 }
