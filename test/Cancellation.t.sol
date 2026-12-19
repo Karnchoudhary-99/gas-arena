@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.39;
+
+import {Test} from "forge-std/Test.sol";
+import {Arena} from "../src/Arena.sol";
+import {SumArrayNaive, SumArrayOptimized} from "../src/examples/SumArray.sol";
+
+contract CancellationTest is Test {
+    Arena internal arena;
+    SumArrayNaive internal naive;
+    SumArrayOptimized internal optimized;
+    address internal creator = makeAddr("creator");
+    address internal alice = makeAddr("alice");
+    address internal sponsor = makeAddr("sponsor");
+    address internal sponsor2 = makeAddr("sponsor2");
+
+    receive() external payable {}
+
+    function setUp() public {
+        arena = new Arena();
+        naive = new SumArrayNaive();
+        optimized = new SumArrayOptimized();
+        vm.deal(creator, 100 ether);
+        vm.deal(alice, 10 ether);
+        vm.deal(sponsor, 10 ether);
+        vm.deal(sponsor2, 10 ether);
+    }
+
+    function _vectors() internal view returns (bytes[] memory inputs, bytes32[] memory expected) {
+        uint256[] memory a = new uint256[](3);
+        a[0] = 1;
+        a[1] = 2;
+        a[2] = 3;
+        inputs = new bytes[](1);
+        inputs[0] = abi.encode(a);
+        expected = new bytes32[](1);
+        expected[0] = arena.expectedHash(abi.encode(uint256(6)));
+    }
+
+    function _challenge(uint256 entryFee, uint256 seed) internal returns (uint256 challengeId) {
+        (bytes[] memory inputs, bytes32[] memory expected) = _vectors();
+        uint16[] memory noShares = new uint16[](0);
+        vm.prank(creator);
+        challengeId = arena.createChallenge{value: seed}(
+            "Sum the array", inputs, expected, 1_000_000, block.timestamp + 1 days, entryFee, noShares
+        );
+    }
+
+    function testSeedIsCreatorsContribution() public {
+        uint256 id = _challenge(0, 1 ether);
+        assertEq(arena.contributionOf(id, creator), 1 ether);
+        assertEq(arena.sponsorCount(id), 1);
+        address[] memory page = arena.getSponsors(id, 0, 10);
+        assertEq(page.length, 1);
+        assertEq(page[0], creator);
+    }
+
+    function testNoSeedNoSponsors() public {
+        uint256 id = _challenge(0, 0);
+        assertEq(arena.sponsorCount(id), 0);
+        assertEq(arena.getSponsors(id, 0, 10).length, 0);
+    }
+
+    function testTopUpsAccumulatePerSponsorInOrder() public {
+        uint256 id = _challenge(0, 1 ether);
+        vm.prank(sponsor);
+        arena.addPrize{value: 0.5 ether}(id);
+        vm.prank(sponsor2);
+        arena.addPrize{value: 0.25 ether}(id);
+        vm.prank(sponsor);
+        arena.addPrize{value: 0.5 ether}(id);
+        // Creator topping up their own challenge adds to the seed
+        // record instead of registering twice.
+        vm.prank(creator);
+        arena.addPrize{value: 2 ether}(id);
+
+        assertEq(arena.contributionOf(id, creator), 3 ether);
+        assertEq(arena.contributionOf(id, sponsor), 1 ether);
+        assertEq(arena.contributionOf(id, sponsor2), 0.25 ether);
+        assertEq(arena.sponsorCount(id), 3);
+        address[] memory page = arena.getSponsors(id, 0, 10);
+        assertEq(page[0], creator);
+        assertEq(page[1], sponsor);
+        assertEq(page[2], sponsor2);
+        // Paging past the end is empty, like every other list view.
+        assertEq(arena.getSponsors(id, 3, 10).length, 0);
+        assertEq(arena.getSponsors(id, 1, 1)[0], sponsor);
+    }
+
+    function testEntryFeeIsNotAContribution() public {
+        uint256 id = _challenge(0.1 ether, 1 ether);
+        vm.prank(alice);
+        arena.submit{value: 0.1 ether}(id, address(optimized));
+        assertEq(arena.contributionOf(id, alice), 0);
+        assertEq(arena.sponsorCount(id), 1);
+    }
+
+    function testSponsorCapRejectsNewContributorButNotTopUp() public {
+        uint256 id = _challenge(0, 0);
+        uint256 cap = arena.MAX_SPONSORS();
+        for (uint256 i = 0; i < cap; ++i) {
+            address who = address(uint160(0xA000 + i));
+            vm.deal(who, 1 ether);
+            vm.prank(who);
+            arena.addPrize{value: 1 wei}(id);
+        }
+        assertEq(arena.sponsorCount(id), cap);
+
+        address late = makeAddr("late");
+        vm.deal(late, 1 ether);
+        vm.prank(late);
+        vm.expectRevert(abi.encodeWithSelector(Arena.TooManySponsors.selector, id));
+        arena.addPrize{value: 1 wei}(id);
+
+        // A known contributor may still top up at the cap.
+        address first = address(uint160(0xA000));
+        vm.prank(first);
+        arena.addPrize{value: 1 wei}(id);
+        assertEq(arena.contributionOf(id, first), 2 wei);
+    }
+}
