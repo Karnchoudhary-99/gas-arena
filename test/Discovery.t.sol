@@ -202,4 +202,153 @@ contract DiscoveryTest is Test {
         (, uint256 total) = arena.openChallenges(0, 10);
         assertEq(total, 0);
     }
+
+    function testPlayerProfileZeroForStranger() public view {
+        Arena.PlayerProfile memory profile = arena.playerProfile(alice);
+        assertEq(profile.entered, 0);
+        assertEq(profile.submissions, 0);
+        assertEq(profile.leading, 0);
+        assertEq(profile.wins, 0);
+        assertEq(profile.podiums, 0);
+        assertEq(profile.disqualifications, 0);
+        assertEq(profile.claimable, 0);
+    }
+
+    function testPlayerProfileLeadingWinsPodiumsClaimable() public {
+        uint256 deadline = block.timestamp + 1 days;
+        uint256 won = _createSeeded(creator, deadline, 1 ether);
+        uint256 second = _create(creator, deadline);
+        uint256 leading = _create(creator, block.timestamp + 7 days);
+
+        vm.startPrank(alice);
+        arena.submit(won, address(optimized));
+        arena.submit(won, address(naive)); // worse: counts, best stands
+        arena.submit(second, address(naive));
+        arena.submit(leading, address(optimized));
+        vm.stopPrank();
+        vm.startPrank(bob);
+        arena.submit(won, address(naive));
+        arena.submit(second, address(optimized));
+        vm.stopPrank();
+
+        Arena.PlayerProfile memory before = arena.playerProfile(alice);
+        assertEq(before.entered, 3);
+        assertEq(before.submissions, 4);
+        assertEq(before.leading, 2); // won + leading, both unsettled
+        assertEq(before.wins, 0);
+        assertEq(before.claimable, 0);
+
+        vm.warp(deadline + 1);
+        arena.finalize(won);
+        arena.finalize(second);
+
+        Arena.PlayerProfile memory profile = arena.playerProfile(alice);
+        assertEq(profile.leading, 1);
+        assertEq(profile.wins, 1);
+        assertEq(profile.podiums, 2); // rank 1 and rank 2
+        assertEq(profile.claimable, 1 ether);
+
+        Arena.PlayerProfile memory bobProfile = arena.playerProfile(bob);
+        assertEq(bobProfile.wins, 1);
+        assertEq(bobProfile.podiums, 2);
+        assertEq(bobProfile.leading, 0);
+    }
+
+    function testPlayerProfileDisqualifiedOverfitterNotLeadingOrWinning() public {
+        uint256 deadline = block.timestamp + 1 days;
+        uint256 id = _create(creator, deadline);
+        uint256[] memory h = new uint256[](2);
+        h[0] = 40;
+        h[1] = 2;
+        bytes[] memory hiddenInputs = new bytes[](1);
+        hiddenInputs[0] = abi.encode(h);
+        bytes32[] memory hiddenExpected = new bytes32[](1);
+        hiddenExpected[0] = arena.expectedHash(abi.encode(uint256(42)));
+        bytes32 commitment = arena.hiddenCommitmentFor(hiddenInputs, hiddenExpected, salt);
+        vm.prank(creator);
+        arena.enableHiddenRound{value: 0.5 ether}(id, commitment, deadline + 2 days);
+
+        vm.prank(alice); // overfitter: canned public answers
+        arena.submit(id, address(hardcoded));
+        vm.prank(bob);
+        arena.submit(id, address(optimized));
+        assertEq(arena.playerProfile(alice).leading, 1);
+
+        vm.warp(deadline + 1);
+        arena.revealHiddenVectors(id, hiddenInputs, hiddenExpected, salt);
+        arena.scoreHiddenBatch(id, 0, 10);
+
+        Arena.PlayerProfile memory aliceProfile = arena.playerProfile(alice);
+        assertEq(aliceProfile.disqualifications, 1);
+        assertEq(aliceProfile.leading, 0);
+        assertEq(arena.playerProfile(bob).leading, 1);
+
+        arena.finalize(id);
+        aliceProfile = arena.playerProfile(alice);
+        assertEq(aliceProfile.wins, 0);
+        assertEq(aliceProfile.podiums, 0);
+        assertEq(arena.playerProfile(bob).wins, 1);
+    }
+
+    function testPlayerProfileVoidedChallengeCrownsNobody() public {
+        uint256 deadline = block.timestamp + 1 days;
+        uint256 id = _create(creator, deadline);
+        bytes[] memory hiddenInputs = new bytes[](1);
+        uint256[] memory h = new uint256[](1);
+        h[0] = 7;
+        hiddenInputs[0] = abi.encode(h);
+        bytes32[] memory hiddenExpected = new bytes32[](1);
+        hiddenExpected[0] = arena.expectedHash(abi.encode(uint256(7)));
+        bytes32 commitment = arena.hiddenCommitmentFor(hiddenInputs, hiddenExpected, salt);
+        vm.prank(creator);
+        arena.enableHiddenRound{value: 0.5 ether}(id, commitment, deadline + 1 days);
+        vm.prank(alice);
+        arena.submit(id, address(optimized));
+
+        vm.warp(deadline + 1 days + 1); // reveal window missed: void
+        arena.finalize(id);
+        Arena.PlayerProfile memory profile = arena.playerProfile(alice);
+        assertEq(profile.wins, 0);
+        assertEq(profile.podiums, 0);
+        assertEq(profile.leading, 0);
+        assertEq(profile.claimable, 0.5 ether); // bond split to the only player
+    }
+
+    function testCreatorProfilePartitionsLifecycle() public {
+        uint256 open = _createSeeded(creator, block.timestamp + 7 days, 1 ether);
+        uint256 awaiting = _create(creator, block.timestamp + 1 days);
+        uint256 settled = _createSeeded(creator, block.timestamp + 1 days, 2 ether);
+        uint256 cancelled = _createSeeded(creator, block.timestamp + 7 days, 3 ether);
+        vm.startPrank(creator);
+        arena.createSeason("Season 1", block.timestamp + 30 days);
+        arena.cancelChallenge(cancelled);
+        vm.stopPrank();
+        // Creator sponsors their own open challenge too.
+        vm.prank(creator);
+        arena.addPrize{value: 0.5 ether}(open);
+
+        vm.warp(block.timestamp + 1 days + 1);
+        arena.finalize(settled); // no players: seed returns as claimable
+
+        Arena.CreatorProfile memory profile = arena.creatorProfile(creator);
+        assertEq(profile.challenges, 4);
+        assertEq(profile.seasons, 1);
+        assertEq(profile.open, 1);
+        assertEq(profile.awaitingFinalization, 1);
+        assertEq(profile.finalized, 1);
+        assertEq(profile.cancelled, 1);
+        assertEq(profile.open + profile.awaitingFinalization + profile.finalized + profile.cancelled, 4);
+        assertEq(profile.totalContributed, 6.5 ether);
+        assertEq(profile.claimable, 5 ether); // 2 settled seed + 3 cancelled seed
+        assertTrue(open != awaiting && settled != cancelled);
+    }
+
+    function testCreatorProfileZeroForStranger() public view {
+        Arena.CreatorProfile memory profile = arena.creatorProfile(alice);
+        assertEq(profile.challenges, 0);
+        assertEq(profile.seasons, 0);
+        assertEq(profile.open + profile.awaitingFinalization + profile.finalized + profile.cancelled, 0);
+        assertEq(profile.totalContributed, 0);
+        assertEq(profile.claimable, 0);
+    }
 }
