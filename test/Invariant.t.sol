@@ -289,4 +289,93 @@ contract InvariantTest is Test {
             assertEq(handler.ghostClaimed(id), 0, "claimed before settlement");
         }
     }
+
+    /// @notice The board never lies: history length equals the
+    ///   submission count, each player's stored best is the minimum
+    ///   of their history entries (and the personalBest flags mark
+    ///   exactly the entries that lowered it), the leader holds the
+    ///   lowest best, the leaderboard is sorted with no duplicates,
+    ///   and `rankOf` agrees with leaderboard position and gap for
+    ///   everyone on the board while reading rank 0 for a player
+    ///   disqualified by a completed hidden round.
+    function invariant_boardConsistency() public view {
+        uint256 count = arena.challengeCount();
+        for (uint256 id = 0; id < count; ++id) {
+            _assertBoardConsistency(id);
+        }
+    }
+
+    function _assertBoardConsistency(uint256 id) internal view {
+        (,,,,, address leader, uint256 bestScore, uint256 submissions) = arena.getChallenge(id);
+        assertEq(arena.historyCount(id), submissions, "history length != submissions");
+        address[] memory players = arena.getPlayers(id, 0, 100);
+        assertLe(players.length, submissions, "more players than submissions");
+        if (players.length == 0) {
+            assertEq(leader, address(0), "leader without players");
+            assertEq(bestScore, 0, "best score without players");
+        }
+        _assertHistoryConsistency(id, players, leader, bestScore);
+        _assertLeaderboardConsistency(id, players);
+    }
+
+    function _assertHistoryConsistency(uint256 id, address[] memory players, address leader, uint256 bestScore)
+        internal
+        view
+    {
+        Arena.Submission[] memory history = arena.getHistory(id, 0, 100);
+        uint256 lowestBest = type(uint256).max;
+        for (uint256 i = 0; i < players.length; ++i) {
+            address player = players[i];
+            uint256 best = arena.bestOf(id, player);
+            assertGt(best, 0, "registered player without a best");
+            if (best < lowestBest) lowestBest = best;
+            uint256 runningMin = type(uint256).max;
+            for (uint256 j = 0; j < history.length; ++j) {
+                if (history[j].player != player) continue;
+                bool lowered = history[j].score < runningMin;
+                assertEq(history[j].personalBest, lowered, "personalBest flag wrong");
+                if (lowered) runningMin = history[j].score;
+            }
+            assertEq(best, runningMin, "bestOf != min history score");
+            for (uint256 k = i + 1; k < players.length; ++k) {
+                assertTrue(players[k] != player, "duplicate player registration");
+            }
+        }
+        if (players.length > 0) {
+            assertEq(bestScore, lowestBest, "leader score != lowest best");
+            assertEq(arena.bestOf(id, leader), lowestBest, "leader does not hold lowest best");
+        }
+    }
+
+    function _assertLeaderboardConsistency(uint256 id, address[] memory players) internal view {
+        (address[] memory board, uint256[] memory scores) = arena.leaderboard(id, 0, 100);
+        (,,,, bool revealed,,, uint256 hiddenScored, uint256 totalPlayers) = arena.hiddenStatus(id);
+        bool finalBoard = revealed && hiddenScored == totalPlayers;
+        uint256 expectedBoard = players.length;
+        if (finalBoard) {
+            for (uint256 i = 0; i < players.length; ++i) {
+                if (arena.disqualifiedOf(id, players[i])) --expectedBoard;
+            }
+        }
+        assertEq(board.length, expectedBoard, "board size wrong");
+        for (uint256 i = 0; i < board.length; ++i) {
+            if (i > 0) assertLe(scores[i - 1], scores[i], "leaderboard not sorted");
+            uint256 expectedScore = finalBoard ? arena.finalScoreOf(id, board[i]) : arena.bestOf(id, board[i]);
+            assertEq(scores[i], expectedScore, "board score wrong");
+            (uint256 rank, uint256 rankScore, uint256 gap) = arena.rankOf(id, board[i]);
+            assertEq(rank, i + 1, "rankOf disagrees with board position");
+            assertEq(rankScore, scores[i], "rankOf score wrong");
+            assertEq(gap, scores[i] - scores[0], "rankOf gap wrong");
+            for (uint256 k = i + 1; k < board.length; ++k) {
+                assertTrue(board[k] != board[i], "duplicate on leaderboard");
+            }
+        }
+        if (finalBoard) {
+            for (uint256 i = 0; i < players.length; ++i) {
+                if (!arena.disqualifiedOf(id, players[i])) continue;
+                (uint256 rank,,) = arena.rankOf(id, players[i]);
+                assertEq(rank, 0, "disqualified player still ranked");
+            }
+        }
+    }
 }
