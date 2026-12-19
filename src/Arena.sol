@@ -735,6 +735,88 @@ contract Arena {
         return (c.hiddenInputs[vector], c.hiddenExpectedReturnHashes[vector]);
     }
 
+    /// @notice Re-score one player's best solution on the revealed
+    ///   hidden vectors. Anyone may call this — scoring is
+    ///   permissionless so settlement can never be held hostage by
+    ///   an absent creator or player. The exact contract that set
+    ///   the player's public best is re-run under the same
+    ///   per-vector gas cap; passing every hidden vector sets
+    ///   `finalScore = public best + hidden gas`, failing any one
+    ///   (or having changed code since scoring) disqualifies the
+    ///   player from the final ranking, prizes and season points.
+    /// @return qualified True when the player passed and now holds
+    ///   a final score; false when disqualified.
+    function scoreHidden(uint256 challengeId, address player) external returns (bool qualified) {
+        Challenge storage c = _challenge(challengeId);
+        if (!c.hiddenRevealed) revert HiddenNotRevealed(challengeId);
+        if (bestOf[challengeId][player] == 0) revert PlayerNotScored(challengeId, player);
+        if (hiddenScoredOf[challengeId][player]) revert AlreadyHiddenScored(challengeId, player);
+        return _scoreHidden(challengeId, c, player);
+    }
+
+    /// @notice Hidden-score a page of the player registry in one
+    ///   call, skipping players already scored. Returns how many
+    ///   players this call scored, so a keeper can page with
+    ///   `offset`/`limit` (clamped like every list view) until it
+    ///   returns 0 — each player's scoring is bounded by the
+    ///   hidden vector count and gas cap, never by the field size.
+    function scoreHiddenBatch(uint256 challengeId, uint256 offset, uint256 limit) external returns (uint256 scored) {
+        Challenge storage c = _challenge(challengeId);
+        if (!c.hiddenRevealed) revert HiddenNotRevealed(challengeId);
+        uint256 count = _pageSize(c.players.length, offset, limit);
+        for (uint256 i = 0; i < count; ++i) {
+            address player = c.players[offset + i];
+            if (hiddenScoredOf[challengeId][player]) continue;
+            _scoreHidden(challengeId, c, player);
+            ++scored;
+        }
+    }
+
+    /// @dev The hidden re-score itself. Code identity is checked
+    ///   first: the pinned codehash must still be the code at the
+    ///   best solution's address, or the player is disqualified
+    ///   without running a vector — re-scoring different code than
+    ///   the code that earned the public score would prove
+    ///   nothing. Exactly-once is enforced by the callers'
+    ///   `hiddenScoredOf` check / skip, and the flag is set before
+    ///   any external call here as well.
+    function _scoreHidden(uint256 challengeId, Challenge storage c, address player) internal returns (bool) {
+        hiddenScoredOf[challengeId][player] = true;
+        c.hiddenScoredCount += 1;
+        address solution = bestSolutionOf[challengeId][player];
+        if (solution.codehash != bestCodeHashOf[challengeId][player]) {
+            disqualifiedOf[challengeId][player] = true;
+            emit HiddenDisqualified(challengeId, player, DQ_CODE_CHANGED, 0);
+            return false;
+        }
+        uint256 hiddenScore = 0;
+        for (uint256 i = 0; i < c.hiddenInputs.length; ++i) {
+            (uint8 status, uint256 used) =
+                _measureVector(solution, c.hiddenInputs[i], c.hiddenExpectedReturnHashes[i], c.gasCapPerVector);
+            if (status != 0) {
+                disqualifiedOf[challengeId][player] = true;
+                emit HiddenDisqualified(challengeId, player, DQ_VECTOR_FAILED, i);
+                return false;
+            }
+            hiddenScore += used;
+        }
+        hiddenScoreOf[challengeId][player] = hiddenScore;
+        uint256 finalScore = bestOf[challengeId][player] + hiddenScore;
+        finalScoreOf[challengeId][player] = finalScore;
+        emit HiddenScored(challengeId, player, hiddenScore, finalScore);
+        return true;
+    }
+
+    /// @dev True when a hidden round has fully settled the field:
+    ///   revealed, and every player hidden-scored. Only then do
+    ///   the leaderboard, {rankOf} and {finalize} switch from
+    ///   public scores to final scores — the board flips once,
+    ///   atomically, instead of mixing public and final scores
+    ///   while scoring is still in progress.
+    function _hiddenComplete(Challenge storage c) internal view returns (bool) {
+        return c.hiddenRevealed && c.hiddenScoredCount == c.players.length;
+    }
+
     /// @notice Sponsor top-up: anyone may add to a challenge's prize
     ///   pool while it is still open. The pool freezes at the
     ///   deadline so the split finalization computes is the split
