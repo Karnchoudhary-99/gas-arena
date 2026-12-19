@@ -17,6 +17,7 @@ fmt:
 	forge script script/HiddenDemo.s.sol
 	forge script script/ExamplesDemo.s.sol
 	forge script script/CancelDemo.s.sol
+	forge script script/PracticeDemo.s.sol
 
 # Needs anvil running on :8545 (see docs/deploy.md).
 deploy-local:
