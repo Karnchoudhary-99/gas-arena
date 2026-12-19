@@ -64,6 +64,19 @@ contract Arena {
     ///   a hidden vector (wrong answer, revert, gas cap, oversized
     ///   return — the failing vector index is in the event).
     uint8 public constant DQ_VECTOR_FAILED = 2;
+    /// @notice {practiceScore} failure codes. 0 means the solution
+    ///   passed every public vector; 1-4 are bytecode-gate
+    ///   rejections (the same gate {submit} applies, reported
+    ///   instead of reverting); 5-7 are per-vector failures and
+    ///   `failedVector` names the vector that stopped the run.
+    uint8 public constant PRACTICE_OK = 0;
+    uint8 public constant PRACTICE_NOT_CONTRACT = 1;
+    uint8 public constant PRACTICE_TOO_LARGE = 2;
+    uint8 public constant PRACTICE_PROXY = 3;
+    uint8 public constant PRACTICE_FORBIDDEN_OPCODE = 4;
+    uint8 public constant PRACTICE_VECTOR_FAILED = 5;
+    uint8 public constant PRACTICE_WRONG_ANSWER = 6;
+    uint8 public constant PRACTICE_RETURN_TOO_LARGE = 7;
 
     struct Challenge {
         address creator;
@@ -622,6 +635,65 @@ contract Arena {
             );
 
         emit SubmissionScored(challengeId, msg.sender, solution, solution.codehash, score, personalBest, newLeader);
+    }
+
+    /// @notice Dry-run a solution against a challenge's public
+    ///   vectors without submitting: no entry fee, no history, no
+    ///   leaderboard change. This is the loop a player actually
+    ///   lives in — deploy a candidate, measure it, golf it again —
+    ///   and it should not cost a reverting transaction (or an
+    ///   entry fee) to learn that vector 3 returns the wrong
+    ///   answer. Failures are reported, never reverted, so one
+    ///   `eth_call` explains itself.
+    /// @dev Measurement is identical to {submit}: same bytecode
+    ///   gate, same `staticcall` per vector under the same gas
+    ///   cap, same summed `gasleft()` deltas — a passing practice
+    ///   score is the score {submit} would record for the same
+    ///   code. Deliberately ignored: the deadline, cancellation
+    ///   and the entry fee (practising on a closed challenge is
+    ///   how players learn), and hidden vectors, which stay
+    ///   secret until reveal by construction. On a vector failure
+    ///   `score` is the partial sum through the failing vector —
+    ///   diagnostic only, never comparable to a full score. On a
+    ///   gate failure `score` is 0 and `failedVector` is
+    ///   `type(uint256).max`, since no vector ran.
+    /// @return passes True when the gate and every vector pass.
+    /// @return score Full score when `passes`, partial sum on a
+    ///   vector failure, 0 on a gate failure.
+    /// @return failedVector Index of the failing vector, or
+    ///   `type(uint256).max` when no vector failed.
+    /// @return failure One of the `PRACTICE_*` codes.
+    function practiceScore(uint256 challengeId, address solution)
+        external
+        view
+        returns (bool passes, uint256 score, uint256 failedVector, uint8 failure)
+    {
+        Challenge storage c = _challenge(challengeId);
+        failure = _practiceGate(solution);
+        if (failure != PRACTICE_OK) return (false, 0, type(uint256).max, failure);
+        uint256 vectors = c.inputs.length;
+        for (uint256 i = 0; i < vectors; ++i) {
+            (uint8 status, uint256 used) =
+                _measureVector(solution, c.inputs[i], c.expectedReturnHashes[i], c.gasCapPerVector);
+            score += used;
+            if (status != 0) {
+                // _measureVector: 1 failed, 2 wrong, 3 too large.
+                return (false, score, i, PRACTICE_VECTOR_FAILED + status - 1);
+            }
+        }
+        return (true, score, type(uint256).max, PRACTICE_OK);
+    }
+
+    /// @dev The {submit} bytecode gate as a report: the first
+    ///   `PRACTICE_*` gate code that applies, or PRACTICE_OK.
+    ///   Order matches {submit}'s revert order exactly, so the
+    ///   practice explanation is the revert the player avoided.
+    function _practiceGate(address solution) internal view returns (uint8) {
+        if (solution.code.length == 0) return PRACTICE_NOT_CONTRACT;
+        if (solution.code.length > MAX_SOLUTION_BYTES) return PRACTICE_TOO_LARGE;
+        if (isMinimalProxy(solution)) return PRACTICE_PROXY;
+        if (forbiddenOpcode(solution) != 0) return PRACTICE_FORBIDDEN_OPCODE;
+        return PRACTICE_OK;
     }
 
     /// @notice The commitment a creator registers for hidden
