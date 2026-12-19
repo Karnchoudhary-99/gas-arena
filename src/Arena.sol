@@ -1994,6 +1994,46 @@ contract Arena {
         }
     }
 
+    /// @notice Challenges accepting submissions right now, soonest
+    ///   deadline first (ties by creation order), paged. Returns
+    ///   the page plus the total open count so a client can render
+    ///   "page 1 of N" from one call. A challenge is open exactly
+    ///   when {submit} would accept an entry: not cancelled, not
+    ///   finalized, and `block.timestamp <= deadline` (the deadline
+    ///   second itself still counts, matching {submit}).
+    /// @dev Scans and insertion-sorts in memory inside the view,
+    ///   like {leaderboard}: the cost falls on the reader
+    ///   (free via eth_call) and no state-changing path pays it.
+    function openChallenges(uint256 offset, uint256 limit)
+        external
+        view
+        returns (uint256[] memory page, uint256 totalOpen)
+    {
+        uint256[] memory open = new uint256[](_challenges.length);
+        for (uint256 i = 0; i < _challenges.length; ++i) {
+            Challenge storage c = _challenges[i];
+            if (!c.cancelled && !c.finalized && block.timestamp <= c.deadline) {
+                open[totalOpen] = i;
+                ++totalOpen;
+            }
+        }
+        for (uint256 i = 1; i < totalOpen; ++i) {
+            uint256 id = open[i];
+            uint256 deadline = _challenges[id].deadline;
+            uint256 j = i;
+            while (j > 0 && _challenges[open[j - 1]].deadline > deadline) {
+                open[j] = open[j - 1];
+                --j;
+            }
+            open[j] = id;
+        }
+        uint256 count = _pageSize(totalOpen, offset, limit);
+        page = new uint256[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            page[i] = open[offset + i];
+        }
+    }
+
     /// @dev One page of a stored id list.
     function _pageIds(uint256[] storage ids, uint256 offset, uint256 limit)
         internal
