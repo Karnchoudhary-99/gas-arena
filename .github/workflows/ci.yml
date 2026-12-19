@@ -10,7 +10,8 @@ jobs:
       - uses: foundry-rs/foundry-toolchain@v1
       - run: forge build
       - run: forge fmt --check
-      - run: forge test
+      # CI profile: deeper invariant campaign (foundry.toml).
+      - run: FOUNDRY_PROFILE=ci forge test
       # Demos and the deploy script are documentation that must
       # keep running: simulate all of them on every change.
       - run: forge script script/Demo.s.sol

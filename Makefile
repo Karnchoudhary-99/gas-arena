@@ -1,10 +1,14 @@
-.PHONY: build test fmt demo deploy-local
+.PHONY: build test test-invariant fmt demo deploy-local
 
 build:
 	forge build
 
 test:
 	forge test
+
+# Stateful invariant campaign only, at CI depth.
+test-invariant:
+	FOUNDRY_PROFILE=ci forge test --match-contract InvariantTest
 
 fmt:
 	forge fmt
