@@ -57,6 +57,12 @@ state itself, so nobody has to trust a scoreboard server.
       ETH conservation, board consistency and hidden-round
       coherence are re-checked after every call — see
       [docs/invariants.md](docs/invariants.md)
+- [x] Practice scoring: `practiceScore` dry-runs a candidate
+      for free (gate and vector failures reported, never a
+      reverting transaction), `practiceBreakdown` shows gas
+      per vector, and `previewSubmission` promises the rank,
+      leader gap and entry fee before you submit — the score
+      practice measures is the score submit records
 - [ ] Self-review checklist + public flip
 
 ## How scoring works
@@ -154,6 +160,19 @@ champion is never left waiting. Once a player enters, cancellation
 is refused outright. See [docs/cancellation.md](docs/cancellation.md)
 for the full spec.
 
+## Practice
+
+Nobody should pay an entry fee — or a reverting transaction —
+to learn vector 3 returns the wrong answer. `practiceScore`
+dry-runs a candidate against the public vectors and reports the
+failure (gate, wrong answer, gas cap) with the vector index;
+`practiceBreakdown` runs every vector and shows where the gas
+goes; `previewSubmission` adds the rank, gap to leader and fee
+due, so a client can render one honest "submit?" screen. Ties
+never promise the lead, closed challenges stay practisable, and
+hidden vectors stay secret. See
+[docs/practice.md](docs/practice.md) for the full spec.
+
 ## Try it
 
 ```bash
@@ -163,6 +182,7 @@ forge script script/Demo.s.sol   # naive vs optimized, prizes + season settled, 
 forge script script/HiddenDemo.s.sol  # overfitter leads publicly, hidden round disqualifies it
 forge script script/ExamplesDemo.s.sol  # both seeded challenges: 66% and 95% saved
 forge script script/CancelDemo.s.sol    # cancel before entries: refunds pulled, entry fence
+forge script script/PracticeDemo.s.sol  # dry-run, breakdown, preview, then submit exact
 ```
 
 ## Testing
