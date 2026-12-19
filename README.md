@@ -51,6 +51,12 @@ state itself, so nobody has to trust a scoreboard server.
       returns, season challenges detach — but once a player has
       entered, cancelling is refused, so nobody can cancel out
       of paying a winner
+- [x] Invariant campaign: a stateful-fuzz handler drives random
+      lifecycle interleavings (create, sponsor, enter, hidden
+      round, reveal or withhold, cancel, finalize, claim) while
+      ETH conservation, board consistency and hidden-round
+      coherence are re-checked after every call — see
+      [docs/invariants.md](docs/invariants.md)
 - [ ] Self-review checklist + public flip
 
 ## How scoring works
@@ -151,13 +157,23 @@ for the full spec.
 ## Try it
 
 ```bash
-forge test                  # unit + fuzz tests
+forge test                  # unit + fuzz + invariant tests
 forge build                 # compile
 forge script script/Demo.s.sol   # naive vs optimized, prizes + season settled, proxy rejected
 forge script script/HiddenDemo.s.sol  # overfitter leads publicly, hidden round disqualifies it
 forge script script/ExamplesDemo.s.sol  # both seeded challenges: 66% and 95% saved
 forge script script/CancelDemo.s.sol    # cancel before entries: refunds pulled, entry fence
 ```
+
+## Testing
+
+Beyond unit and fuzz tests, a stateful invariant campaign
+(`test/Invariant.t.sol`) drives random interleavings of the whole
+lifecycle and re-checks ETH conservation, leaderboard/history
+consistency and hidden-round coherence after every step. A seeded
+walk test proves the campaign actually reaches reveal,
+finalization, cancellation and claims, so the invariants cannot
+pass vacuously. Details and limits: [docs/invariants.md](docs/invariants.md).
 
 ## Deploy
 
