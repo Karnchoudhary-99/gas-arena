@@ -64,6 +64,19 @@ contract Arena {
     ///   a hidden vector (wrong answer, revert, gas cap, oversized
     ///   return — the failing vector index is in the event).
     uint8 public constant DQ_VECTOR_FAILED = 2;
+    /// @notice {practiceScore} failure codes. 0 means the solution
+    ///   passed every public vector; 1-4 are bytecode-gate
+    ///   rejections (the same gate {submit} applies, reported
+    ///   instead of reverting); 5-7 are per-vector failures and
+    ///   `failedVector` names the vector that stopped the run.
+    uint8 public constant PRACTICE_OK = 0;
+    uint8 public constant PRACTICE_NOT_CONTRACT = 1;
+    uint8 public constant PRACTICE_TOO_LARGE = 2;
+    uint8 public constant PRACTICE_PROXY = 3;
+    uint8 public constant PRACTICE_FORBIDDEN_OPCODE = 4;
+    uint8 public constant PRACTICE_VECTOR_FAILED = 5;
+    uint8 public constant PRACTICE_WRONG_ANSWER = 6;
+    uint8 public constant PRACTICE_RETURN_TOO_LARGE = 7;
 
     struct Challenge {
         address creator;
@@ -181,6 +194,20 @@ contract Arena {
         uint64 timestamp;
         bool personalBest;
         bool newLeader;
+    }
+
+    /// @notice What {previewSubmission} reports: the practice
+    ///   result plus what {submit} would do with it right now.
+    struct SubmissionPreview {
+        bool passes;
+        uint256 score;
+        uint8 failure;
+        bool submittable;
+        uint256 entryFeeDue;
+        uint256 wouldRank;
+        uint256 gapToLeader;
+        bool wouldLead;
+        bool personalBest;
     }
 
     Challenge[] private _challenges;
@@ -622,6 +649,173 @@ contract Arena {
             );
 
         emit SubmissionScored(challengeId, msg.sender, solution, solution.codehash, score, personalBest, newLeader);
+    }
+
+    /// @notice Dry-run a solution against a challenge's public
+    ///   vectors without submitting: no entry fee, no history, no
+    ///   leaderboard change. This is the loop a player actually
+    ///   lives in — deploy a candidate, measure it, golf it again —
+    ///   and it should not cost a reverting transaction (or an
+    ///   entry fee) to learn that vector 3 returns the wrong
+    ///   answer. Failures are reported, never reverted, so one
+    ///   `eth_call` explains itself.
+    /// @dev Measurement is identical to {submit}: same bytecode
+    ///   gate, same `staticcall` per vector under the same gas
+    ///   cap, same summed `gasleft()` deltas — a passing practice
+    ///   score is the score {submit} would record for the same
+    ///   code. Deliberately ignored: the deadline, cancellation
+    ///   and the entry fee (practising on a closed challenge is
+    ///   how players learn), and hidden vectors, which stay
+    ///   secret until reveal by construction. On a vector failure
+    ///   `score` is the partial sum through the failing vector —
+    ///   diagnostic only, never comparable to a full score. On a
+    ///   gate failure `score` is 0 and `failedVector` is
+    ///   `type(uint256).max`, since no vector ran.
+    /// @return passes True when the gate and every vector pass.
+    /// @return score Full score when `passes`, partial sum on a
+    ///   vector failure, 0 on a gate failure.
+    /// @return failedVector Index of the failing vector, or
+    ///   `type(uint256).max` when no vector failed.
+    /// @return failure One of the `PRACTICE_*` codes.
+    function practiceScore(uint256 challengeId, address solution)
+        external
+        view
+        returns (bool passes, uint256 score, uint256 failedVector, uint8 failure)
+    {
+        return _practiceScore(challengeId, solution);
+    }
+
+    function _practiceScore(uint256 challengeId, address solution)
+        internal
+        view
+        returns (bool passes, uint256 score, uint256 failedVector, uint8 failure)
+    {
+        Challenge storage c = _challenge(challengeId);
+        failure = _practiceGate(solution);
+        if (failure != PRACTICE_OK) return (false, 0, type(uint256).max, failure);
+        uint256 vectors = c.inputs.length;
+        for (uint256 i = 0; i < vectors; ++i) {
+            (uint8 status, uint256 used) =
+                _measureVector(solution, c.inputs[i], c.expectedReturnHashes[i], c.gasCapPerVector);
+            score += used;
+            if (status != 0) {
+                // _measureVector: 1 failed, 2 wrong, 3 too large.
+                return (false, score, i, PRACTICE_VECTOR_FAILED + status - 1);
+            }
+        }
+        return (true, score, type(uint256).max, PRACTICE_OK);
+    }
+
+    /// @notice Per-vector practice breakdown: where the gas goes,
+    ///   vector by vector. Unlike {practiceScore}, which stops at
+    ///   the first failure exactly as {submit} does, the breakdown
+    ///   runs every vector — a player fixing vector 1 wants to
+    ///   know vector 4 is also wrong in the same call, and a
+    ///   player golfing wants the expensive vector named, not
+    ///   just the total.
+    /// @dev `vectorFailures[i]` is PRACTICE_OK or the PRACTICE_*
+    ///   code for that vector; `gasUsed[i]` is its measured gas
+    ///   (for a failing vector, the gas burned before it failed).
+    ///   When every vector passes, the `gasUsed` entries sum to
+    ///   the {practiceScore} score. A gate failure runs no
+    ///   vectors: both arrays are empty and `failure` is the gate
+    ///   code. Otherwise `failure` is the first vector failure,
+    ///   or PRACTICE_OK.
+    function practiceBreakdown(uint256 challengeId, address solution)
+        external
+        view
+        returns (uint8 failure, uint8[] memory vectorFailures, uint256[] memory gasUsed)
+    {
+        Challenge storage c = _challenge(challengeId);
+        failure = _practiceGate(solution);
+        if (failure != PRACTICE_OK) {
+            return (failure, new uint8[](0), new uint256[](0));
+        }
+        uint256 vectors = c.inputs.length;
+        vectorFailures = new uint8[](vectors);
+        gasUsed = new uint256[](vectors);
+        failure = PRACTICE_OK;
+        for (uint256 i = 0; i < vectors; ++i) {
+            (uint8 status, uint256 used) =
+                _measureVector(solution, c.inputs[i], c.expectedReturnHashes[i], c.gasCapPerVector);
+            gasUsed[i] = used;
+            if (status != 0) {
+                vectorFailures[i] = PRACTICE_VECTOR_FAILED + status - 1;
+                if (failure == PRACTICE_OK) failure = vectorFailures[i];
+            }
+        }
+    }
+
+    /// @notice Full submission preview for one player: the
+    ///   practice result plus exactly what {submit} would do
+    ///   with it right now — whether the challenge is still
+    ///   open, the entry fee that would be due, the rank the
+    ///   score would hold, the gap to the leader, and whether
+    ///   it improves the player's best. A client renders one
+    ///   honest "submit?" screen from this single call instead
+    ///   of stitching five views together and guessing.
+    /// @dev Rank uses the board's own order: lower score first,
+    ///   and an existing player on the same score ranks ahead,
+    ///   because they reached it earlier — a tying preview
+    ///   never promises the lead. A score that does not beat
+    ///   the player's existing best changes nothing, so the
+    ///   preview reports their current rank and gap. Closed or
+    ///   cancelled challenges preview the practice result with
+    ///   `submittable` false and rank 0: the vectors still
+    ///   measure, but no rank is on offer.
+    function previewSubmission(uint256 challengeId, address player, address solution)
+        external
+        view
+        returns (SubmissionPreview memory preview)
+    {
+        Challenge storage c = _challenge(challengeId);
+        uint256 failedVector;
+        (preview.passes, preview.score, failedVector, preview.failure) = _practiceScore(challengeId, solution);
+        preview.submittable = !c.cancelled && block.timestamp <= c.deadline;
+        if (!preview.submittable) return preview;
+        uint256 existingBest = bestOf[challengeId][player];
+        preview.entryFeeDue = existingBest == 0 ? c.entryFee : 0;
+        if (!preview.passes) return preview;
+        preview.personalBest = existingBest == 0 || preview.score < existingBest;
+        uint256 effective = preview.personalBest ? preview.score : existingBest;
+        preview.wouldRank = _previewRank(challengeId, c, player, effective, preview.personalBest);
+        preview.gapToLeader = c.leader != address(0) && effective > c.bestScore ? effective - c.bestScore : 0;
+        preview.wouldLead = preview.wouldRank == 1;
+    }
+
+    /// @dev Rank `effective` would hold for `player`. A new
+    ///   personal best is reached now, so every existing score
+    ///   at or below it ranks ahead (ties keep the earlier
+    ///   player). An unchanged best keeps its original
+    ///   sequence, so only players ranking strictly before it
+    ///   in board order count.
+    function _previewRank(uint256 challengeId, Challenge storage c, address player, uint256 effective, bool isNewBest)
+        internal
+        view
+        returns (uint256 rank)
+    {
+        rank = 1;
+        for (uint256 i = 0; i < c.players.length; ++i) {
+            address other = c.players[i];
+            if (other == player) continue;
+            uint256 otherBest = bestOf[challengeId][other];
+            bool ahead = isNewBest
+                ? otherBest <= effective
+                : _ranksBefore(otherBest, _bestSeq[challengeId][other], effective, _bestSeq[challengeId][player]);
+            if (ahead) ++rank;
+        }
+    }
+
+    /// @dev The {submit} bytecode gate as a report: the first
+    ///   `PRACTICE_*` gate code that applies, or PRACTICE_OK.
+    ///   Order matches {submit}'s revert order exactly, so the
+    ///   practice explanation is the revert the player avoided.
+    function _practiceGate(address solution) internal view returns (uint8) {
+        if (solution.code.length == 0) return PRACTICE_NOT_CONTRACT;
+        if (solution.code.length > MAX_SOLUTION_BYTES) return PRACTICE_TOO_LARGE;
+        if (isMinimalProxy(solution)) return PRACTICE_PROXY;
+        if (forbiddenOpcode(solution) != 0) return PRACTICE_FORBIDDEN_OPCODE;
+        return PRACTICE_OK;
     }
 
     /// @notice The commitment a creator registers for hidden
@@ -1428,6 +1622,17 @@ contract Arena {
         bool ok;
         bool tooLarge;
         bytes memory returnData;
+        // Pre-expand memory past the largest returndata copy
+        // before the snapshot: otherwise the measured delta
+        // includes memory-expansion gas that depends on what
+        // the caller allocated earlier in the call, and the
+        // same solution would score a few gas differently via
+        // {submit}, {practiceScore} and {practiceBreakdown}.
+        // The expansion is paid once, outside the measurement;
+        // the copy itself stays inside it, identically for all.
+        assembly {
+            mstore(add(mload(0x40), add(MAX_RETURN_BYTES, 0x20)), 0)
+        }
         uint256 before = gasleft();
         assembly {
             ok := staticcall(gasCap, solution, add(callData, 0x20), mload(callData), 0, 0)
