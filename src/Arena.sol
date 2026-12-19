@@ -196,6 +196,20 @@ contract Arena {
         bool newLeader;
     }
 
+    /// @notice What {previewSubmission} reports: the practice
+    ///   result plus what {submit} would do with it right now.
+    struct SubmissionPreview {
+        bool passes;
+        uint256 score;
+        uint8 failure;
+        bool submittable;
+        uint256 entryFeeDue;
+        uint256 wouldRank;
+        uint256 gapToLeader;
+        bool wouldLead;
+        bool personalBest;
+    }
+
     Challenge[] private _challenges;
     Season[] private _seasons;
 
@@ -668,6 +682,14 @@ contract Arena {
         view
         returns (bool passes, uint256 score, uint256 failedVector, uint8 failure)
     {
+        return _practiceScore(challengeId, solution);
+    }
+
+    function _practiceScore(uint256 challengeId, address solution)
+        internal
+        view
+        returns (bool passes, uint256 score, uint256 failedVector, uint8 failure)
+    {
         Challenge storage c = _challenge(challengeId);
         failure = _practiceGate(solution);
         if (failure != PRACTICE_OK) return (false, 0, type(uint256).max, failure);
@@ -721,6 +743,66 @@ contract Arena {
                 vectorFailures[i] = PRACTICE_VECTOR_FAILED + status - 1;
                 if (failure == PRACTICE_OK) failure = vectorFailures[i];
             }
+        }
+    }
+
+    /// @notice Full submission preview for one player: the
+    ///   practice result plus exactly what {submit} would do
+    ///   with it right now — whether the challenge is still
+    ///   open, the entry fee that would be due, the rank the
+    ///   score would hold, the gap to the leader, and whether
+    ///   it improves the player's best. A client renders one
+    ///   honest "submit?" screen from this single call instead
+    ///   of stitching five views together and guessing.
+    /// @dev Rank uses the board's own order: lower score first,
+    ///   and an existing player on the same score ranks ahead,
+    ///   because they reached it earlier — a tying preview
+    ///   never promises the lead. A score that does not beat
+    ///   the player's existing best changes nothing, so the
+    ///   preview reports their current rank and gap. Closed or
+    ///   cancelled challenges preview the practice result with
+    ///   `submittable` false and rank 0: the vectors still
+    ///   measure, but no rank is on offer.
+    function previewSubmission(uint256 challengeId, address player, address solution)
+        external
+        view
+        returns (SubmissionPreview memory preview)
+    {
+        Challenge storage c = _challenge(challengeId);
+        uint256 failedVector;
+        (preview.passes, preview.score, failedVector, preview.failure) = _practiceScore(challengeId, solution);
+        preview.submittable = !c.cancelled && block.timestamp <= c.deadline;
+        if (!preview.submittable) return preview;
+        uint256 existingBest = bestOf[challengeId][player];
+        preview.entryFeeDue = existingBest == 0 ? c.entryFee : 0;
+        if (!preview.passes) return preview;
+        preview.personalBest = existingBest == 0 || preview.score < existingBest;
+        uint256 effective = preview.personalBest ? preview.score : existingBest;
+        preview.wouldRank = _previewRank(challengeId, c, player, effective, preview.personalBest);
+        preview.gapToLeader = c.leader != address(0) && effective > c.bestScore ? effective - c.bestScore : 0;
+        preview.wouldLead = preview.wouldRank == 1;
+    }
+
+    /// @dev Rank `effective` would hold for `player`. A new
+    ///   personal best is reached now, so every existing score
+    ///   at or below it ranks ahead (ties keep the earlier
+    ///   player). An unchanged best keeps its original
+    ///   sequence, so only players ranking strictly before it
+    ///   in board order count.
+    function _previewRank(uint256 challengeId, Challenge storage c, address player, uint256 effective, bool isNewBest)
+        internal
+        view
+        returns (uint256 rank)
+    {
+        rank = 1;
+        for (uint256 i = 0; i < c.players.length; ++i) {
+            address other = c.players[i];
+            if (other == player) continue;
+            uint256 otherBest = bestOf[challengeId][other];
+            bool ahead = isNewBest
+                ? otherBest <= effective
+                : _ranksBefore(otherBest, _bestSeq[challengeId][other], effective, _bestSeq[challengeId][player]);
+            if (ahead) ++rank;
         }
     }
 
