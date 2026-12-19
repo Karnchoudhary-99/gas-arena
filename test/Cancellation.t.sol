@@ -320,4 +320,53 @@ contract CancellationTest is Test {
         assertEq(champion, alice);
         assertEq(points, 25);
     }
+
+    /// @dev Whatever the seed, sponsor top-ups (including repeats)
+    ///   and hidden bond, cancellation must hand back every wei
+    ///   to whoever put it in — claimable sums to pool + bond and
+    ///   each contributor's refund is exact.
+    function testFuzzCancelRefundsConserveEveryWei(
+        uint96 seed,
+        uint96 topUp1,
+        uint96 topUp2,
+        uint96 topUpAgain,
+        uint96 bond
+    ) public {
+        seed = uint96(bound(seed, 0, 10 ether));
+        topUp1 = uint96(bound(topUp1, 0, 3 ether));
+        topUp2 = uint96(bound(topUp2, 0, 3 ether));
+        topUpAgain = uint96(bound(topUpAgain, 0, 3 ether));
+        bond = uint96(bound(bond, 0, 10 ether));
+        uint256 id = _challenge(0, seed);
+        if (topUp1 > 0) {
+            vm.prank(sponsor);
+            arena.addPrize{value: topUp1}(id);
+        }
+        if (topUp2 > 0) {
+            vm.prank(sponsor2);
+            arena.addPrize{value: topUp2}(id);
+        }
+        if (topUpAgain > 0) {
+            vm.prank(sponsor);
+            arena.addPrize{value: topUpAgain}(id);
+        }
+        if (bond > 0) {
+            (bytes[] memory inputs, bytes32[] memory expected) = _vectors();
+            bytes32 commitment = arena.hiddenCommitmentFor(inputs, expected, bytes32(uint256(9)));
+            vm.prank(creator);
+            arena.enableHiddenRound{value: bond}(id, commitment, block.timestamp + 2 days);
+        }
+
+        (, uint256 pool,,) = arena.getPrizeInfo(id);
+        vm.prank(creator);
+        arena.cancelChallenge(id);
+
+        assertEq(arena.claimableOf(id, creator), uint256(seed) + bond);
+        assertEq(arena.claimableOf(id, sponsor), uint256(topUp1) + topUpAgain);
+        assertEq(arena.claimableOf(id, sponsor2), uint256(topUp2));
+        uint256 total =
+            arena.claimableOf(id, creator) + arena.claimableOf(id, sponsor) + arena.claimableOf(id, sponsor2);
+        assertEq(total, pool + bond);
+        assertEq(address(arena).balance, total);
+    }
 }
