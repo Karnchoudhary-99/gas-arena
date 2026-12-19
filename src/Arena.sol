@@ -861,7 +861,10 @@ contract Arena {
     ///   once, pays the leaderboard order the board already shows,
     ///   and never pushes ETH — winners pull with {claimPrize}, so
     ///   a winner whose address rejects transfers cannot block
-    ///   anyone else's prize.
+    ///   anyone else's prize. A hidden-round challenge finalizes
+    ///   only after reveal and complete hidden scoring (paying the
+    ///   final board, bond back to the creator), or voids with
+    ///   refunds if the reveal deadline passes unrevealed.
     /// @dev If fewer players scored than there are paid ranks, the
     ///   filled ranks' shares renormalize proportionally (two
     ///   players under a 50/30/20 split take 62.5/37.5), so the
@@ -880,7 +883,22 @@ contract Arena {
         Challenge storage c = _challenge(challengeId);
         if (block.timestamp <= c.deadline) revert ChallengeNotEnded(challengeId);
         if (c.finalized) revert AlreadyFinalized(challengeId);
+        if (c.hiddenCommitment != bytes32(0) && !c.hiddenRevealed) {
+            // The hidden round is part of the rules players entered
+            // under: before the reveal deadline finalization waits,
+            // after it the challenge voids rather than crowning a
+            // public-only winner the creator chose by withholding.
+            if (block.timestamp <= c.revealDeadline) revert HiddenNotRevealed(challengeId);
+            _voidHiddenRound(challengeId, c);
+            return;
+        }
+        if (c.hiddenRevealed && c.hiddenScoredCount != c.players.length) {
+            revert HiddenScoringIncomplete(challengeId, c.hiddenScoredCount, c.players.length);
+        }
         c.finalized = true;
+        // Reveal happened and the field is settled: the creator's
+        // bond comes back as a claimable balance, win or lose.
+        if (c.hiddenBond > 0) claimableOf[challengeId][c.creator] += c.hiddenBond;
 
         uint256 pool = c.prizePool;
         (address[] memory ranked,) = _ranked(challengeId, c);
@@ -907,6 +925,36 @@ contract Arena {
         if (assigned < pool) claimableOf[challengeId][ranked[0]] += pool - assigned;
         if (c.inSeason) _awardSeasonPoints(c.seasonId, challengeId, ranked);
         emit ChallengeFinalized(challengeId, pool, paidRanks);
+    }
+
+    /// @dev Void a challenge whose hidden vectors were never
+    ///   revealed: no winner, no season points. Entry fees go back
+    ///   to the players who paid them, the creator's reveal bond
+    ///   splits equally among the players (dust to the first), and
+    ///   the rest of the pool — seed and sponsor money — returns
+    ///   to the creator, the same sponsor risk as a challenge
+    ///   nobody entered. With no players, pool and bond both
+    ///   return to the creator. Everything lands as claimable
+    ///   balances; nobody is pushed ETH.
+    function _voidHiddenRound(uint256 challengeId, Challenge storage c) internal {
+        c.finalized = true;
+        c.hiddenVoided = true;
+        uint256 pool = c.prizePool;
+        uint256 bond = c.hiddenBond;
+        uint256 players = c.players.length;
+        if (players == 0) {
+            if (pool + bond > 0) claimableOf[challengeId][c.creator] += pool + bond;
+        } else {
+            uint256 bondShare = bond / players;
+            for (uint256 i = 0; i < players; ++i) {
+                claimableOf[challengeId][c.players[i]] += c.entryFee + bondShare;
+            }
+            claimableOf[challengeId][c.players[0]] += bond - bondShare * players;
+            uint256 creatorShare = pool - c.entryFee * players;
+            if (creatorShare > 0) claimableOf[challengeId][c.creator] += creatorShare;
+        }
+        emit HiddenRoundVoided(challengeId, bond, players);
+        emit ChallengeFinalized(challengeId, pool, 0);
     }
 
     /// @dev Award championship points for a finalized season
@@ -1003,7 +1051,10 @@ contract Arena {
         if (block.timestamp > s.endsAt) revert SeasonEnded(seasonId);
         if (c.inSeason) revert ChallengeAlreadyInSeason(challengeId);
         if (c.submissions > 0) revert ChallengeHasSubmissions(challengeId);
-        if (c.deadline > s.endsAt) revert DeadlineAfterSeasonEnd(challengeId);
+        // A hidden round settles at its reveal deadline, not the
+        // submission deadline, so that is what must fit the season.
+        uint256 settlesBy = c.hiddenCommitment != bytes32(0) ? c.revealDeadline : c.deadline;
+        if (settlesBy > s.endsAt) revert DeadlineAfterSeasonEnd(challengeId);
         if (s.challengeIds.length >= MAX_SEASON_CHALLENGES) revert SeasonFull(seasonId);
 
         c.inSeason = true;
@@ -1384,8 +1435,11 @@ contract Arena {
     }
 
     /// @notice The leaderboard: players ranked by best score, lowest
-    ///   first, ties broken by who set their best earliest. Paged
-    ///   like {getPlayers}; `offset` 0 with a small limit is top-N.
+    ///   first, ties broken by who set their best earliest. Once a
+    ///   hidden round completes, the board shows final scores
+    ///   (public + hidden) and disqualified players drop off it
+    ///   entirely. Paged like {getPlayers}; `offset` 0 with a
+    ///   small limit is top-N.
     /// @dev Sorting happens in memory inside this view, so `submit`
     ///   stays O(1) and the sort cost falls on whoever reads the
     ///   board (free via eth_call). Insertion sort is O(n^2) in the
@@ -1397,37 +1451,48 @@ contract Arena {
         returns (address[] memory players, uint256[] memory scores)
     {
         Challenge storage c = _challenge(challengeId);
-        uint256 total = c.players.length;
-        uint256 count = _pageSize(total, offset, limit);
+        (address[] memory ranked, uint256[] memory rankedScores) = _ranked(challengeId, c);
+        uint256 count = _pageSize(ranked.length, offset, limit);
         players = new address[](count);
         scores = new uint256[](count);
         if (count == 0) return (players, scores);
 
-        (address[] memory ranked, uint256[] memory rankedScores) = _ranked(challengeId, c);
         for (uint256 i = 0; i < count; ++i) {
             players[i] = ranked[offset + i];
             scores[i] = rankedScores[offset + i];
         }
     }
 
-    /// @dev Every player in leaderboard order with their best score.
-    ///   Shared by {leaderboard} (a view) and prize finalization,
-    ///   which must pay exactly the order the board shows — one
-    ///   implementation, so the two can never disagree.
+    /// @dev Every player in leaderboard order with their score:
+    ///   public best normally, final score (qualified players
+    ///   only) once a hidden round completes. Shared by
+    ///   {leaderboard} (a view) and prize finalization, which must
+    ///   pay exactly the order the board shows — one
+    ///   implementation, so the two can never disagree. Ties break
+    ///   toward whoever set their public best earliest in both
+    ///   modes.
     function _ranked(uint256 challengeId, Challenge storage c)
         internal
         view
         returns (address[] memory ranked, uint256[] memory rankedScores)
     {
-        uint256 total = c.players.length;
+        bool finalBoard = _hiddenComplete(c);
+        uint256 total = 0;
+        for (uint256 i = 0; i < c.players.length; ++i) {
+            if (finalBoard && disqualifiedOf[challengeId][c.players[i]]) continue;
+            ++total;
+        }
         ranked = new address[](total);
         rankedScores = new uint256[](total);
         uint256[] memory rankedSeqs = new uint256[](total);
-        for (uint256 i = 0; i < total; ++i) {
+        uint256 filled = 0;
+        for (uint256 i = 0; i < c.players.length; ++i) {
             address player = c.players[i];
-            ranked[i] = player;
-            rankedScores[i] = bestOf[challengeId][player];
-            rankedSeqs[i] = _bestSeq[challengeId][player];
+            if (finalBoard && disqualifiedOf[challengeId][player]) continue;
+            ranked[filled] = player;
+            rankedScores[filled] = finalBoard ? finalScoreOf[challengeId][player] : bestOf[challengeId][player];
+            rankedSeqs[filled] = _bestSeq[challengeId][player];
+            ++filled;
         }
         for (uint256 i = 1; i < total; ++i) {
             address player = ranked[i];
@@ -1447,9 +1512,11 @@ contract Arena {
     }
 
     /// @notice One player's standing without reading the whole board:
-    ///   1-based rank in leaderboard order, their best score, and how
+    ///   1-based rank in leaderboard order, their score, and how
     ///   much gas they must shave to match the leader (0 for the
-    ///   leader). A player who has never scored gets rank 0, score 0.
+    ///   leader). A player who has never scored gets rank 0, score
+    ///   0 — and so does a player disqualified by a completed
+    ///   hidden round, whose standing then reads final scores.
     /// @dev Counts how many players rank strictly before this one —
     ///   O(players) in a view, no sort needed for a single standing.
     function rankOf(uint256 challengeId, address player)
@@ -1458,18 +1525,23 @@ contract Arena {
         returns (uint256 rank, uint256 score, uint256 gapToLeader)
     {
         Challenge storage c = _challenge(challengeId);
-        score = bestOf[challengeId][player];
+        bool finalBoard = _hiddenComplete(c);
+        score = finalBoard ? finalScoreOf[challengeId][player] : bestOf[challengeId][player];
         if (score == 0) return (0, 0, 0);
         uint256 seq = _bestSeq[challengeId][player];
+        uint256 leaderScore = score;
         rank = 1;
         for (uint256 i = 0; i < c.players.length; ++i) {
             address other = c.players[i];
             if (other == player) continue;
-            if (_ranksBefore(bestOf[challengeId][other], _bestSeq[challengeId][other], score, seq)) {
+            if (finalBoard && disqualifiedOf[challengeId][other]) continue;
+            uint256 otherScore = finalBoard ? finalScoreOf[challengeId][other] : bestOf[challengeId][other];
+            if (otherScore < leaderScore) leaderScore = otherScore;
+            if (_ranksBefore(otherScore, _bestSeq[challengeId][other], score, seq)) {
                 ++rank;
             }
         }
-        gapToLeader = score - c.bestScore;
+        gapToLeader = score - leaderScore;
     }
 
     /// @dev Strict ranking order: lower score first, earlier best
