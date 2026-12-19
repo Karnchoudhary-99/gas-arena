@@ -40,7 +40,11 @@ state itself, so nobody has to trust a scoreboard server.
       reveals after the deadline, every best solution is
       re-scored permissionlessly — overfitters are disqualified,
       a withheld reveal voids the challenge with refunds
-- [ ] Deploy + demo script (local anvil walkthrough)
+- [x] Deploy + demo scripts: `script/Deploy.s.sol` deploys the
+      arena and seeds Season 1 with both example challenges
+      (SumArray and PopCount — naive bit loop vs SWAR, 95% saved);
+      anvil walkthrough and testnet steps in
+      [docs/deploy.md](docs/deploy.md), demos simulated in CI
 - [ ] Self-review checklist + public flip
 
 ## How scoring works
@@ -134,4 +138,16 @@ forge test                  # unit + fuzz tests
 forge build                 # compile
 forge script script/Demo.s.sol   # naive vs optimized, prizes + season settled, proxy rejected
 forge script script/HiddenDemo.s.sol  # overfitter leads publicly, hidden round disqualifies it
+forge script script/ExamplesDemo.s.sol  # both seeded challenges: 66% and 95% saved
 ```
+
+## Deploy
+
+```bash
+anvil   # local chain
+make deploy-local   # arena + Season 1 with both example challenges
+```
+
+Testnet steps, configuration knobs and safety notes live in
+[docs/deploy.md](docs/deploy.md). Not externally audited — testnet
+and local use only.
