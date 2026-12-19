@@ -681,6 +681,60 @@ contract Arena {
         );
     }
 
+    /// @notice Reveal the hidden vectors after the submission
+    ///   deadline. Anyone who knows the vectors and salt may call
+    ///   this — the commitment is what binds them, not the caller —
+    ///   so a creator can hand the reveal to a backup instead of
+    ///   being a single point of failure. Revealed vectors are
+    ///   stored on-chain, making the round auditable afterwards.
+    /// @dev Only inside the reveal window: after `deadline`
+    ///   (earlier would leak the vectors while submissions are
+    ///   open and let late entrants overfit) and no later than
+    ///   `revealDeadline` (later, the challenge voids instead —
+    ///   see {finalize}). Vector count and input sizes obey the
+    ///   same bounds as public vectors, so hidden scoring costs
+    ///   what public scoring cost.
+    function revealHiddenVectors(
+        uint256 challengeId,
+        bytes[] calldata inputs,
+        bytes32[] calldata expectedReturnHashes,
+        bytes32 salt
+    ) external {
+        Challenge storage c = _challenge(challengeId);
+        if (c.hiddenCommitment == bytes32(0)) revert HiddenNotEnabled(challengeId);
+        if (c.hiddenRevealed) revert HiddenAlreadyRevealed(challengeId);
+        if (block.timestamp <= c.deadline) revert RevealTooEarly(challengeId);
+        if (block.timestamp > c.revealDeadline) revert RevealWindowClosed(challengeId);
+        if (inputs.length == 0) revert NoVectors();
+        if (inputs.length > MAX_VECTORS) revert TooManyVectors();
+        if (inputs.length != expectedReturnHashes.length) revert VectorLengthMismatch();
+        for (uint256 i = 0; i < inputs.length; ++i) {
+            if (inputs[i].length > MAX_INPUT_BYTES) revert InputTooLarge(i);
+        }
+        if (hiddenCommitmentFor(inputs, expectedReturnHashes, salt) != c.hiddenCommitment) {
+            revert CommitmentMismatch(challengeId);
+        }
+        for (uint256 i = 0; i < inputs.length; ++i) {
+            c.hiddenInputs.push(inputs[i]);
+            c.hiddenExpectedReturnHashes.push(expectedReturnHashes[i]);
+        }
+        c.hiddenRevealed = true;
+        emit HiddenVectorsRevealed(challengeId, inputs.length);
+    }
+
+    /// @notice One revealed hidden vector, for auditing the round
+    ///   after reveal. Reverts before reveal — there is nothing
+    ///   stored to read, by design.
+    function getHiddenVector(uint256 challengeId, uint256 vector)
+        external
+        view
+        returns (bytes memory input, bytes32 expectedReturnHash)
+    {
+        Challenge storage c = _challenge(challengeId);
+        if (!c.hiddenRevealed) revert HiddenNotRevealed(challengeId);
+        return (c.hiddenInputs[vector], c.hiddenExpectedReturnHashes[vector]);
+    }
+
     /// @notice Sponsor top-up: anyone may add to a challenge's prize
     ///   pool while it is still open. The pool freezes at the
     ///   deadline so the split finalization computes is the split
