@@ -27,6 +27,11 @@ contract Arena {
     /// @notice Most paid ranks a prize split may name. Finalization
     ///   walks the paid ranks, so the bound keeps it cheap forever.
     uint256 public constant MAX_PRIZE_RANKS = 10;
+    /// @notice Most distinct contributors (creator seed + sponsors)
+    ///   one challenge may record. Cancellation refunds every
+    ///   contributor in one call, so the bound keeps that loop's
+    ///   cost predictable; existing contributors may always top up.
+    uint256 public constant MAX_SPONSORS = 64;
     /// @notice Basis-point denominator for prize shares (10000 = 100%).
     uint256 public constant BPS = 10_000;
     /// @notice Most challenges one season may hold. Standings and
@@ -95,6 +100,18 @@ contract Arena {
         /// @notice True once the pool has been split into claimable
         ///   balances; finalization happens exactly once.
         bool finalized;
+        /// @notice True once the creator cancelled the challenge
+        ///   before any submission (see {cancelChallenge}). A
+        ///   cancelled challenge never finalizes; its pool and
+        ///   hidden bond were refunded to their contributors as
+        ///   claimable balances at cancellation time.
+        bool cancelled;
+        /// @dev Every distinct contributor to the prize pool —
+        ///   the creator's seed first when present, then sponsors
+        ///   in first-top-up order. Cancellation walks this list
+        ///   to refund each contributor exactly what they put in,
+        ///   so a creator can never cancel to pocket sponsor money.
+        address[] sponsors;
         /// @notice Season this challenge belongs to, meaningful only
         ///   when `inSeason` is true (season ids start at 0, so the
         ///   flag is what separates "season 0" from "no season").
@@ -211,6 +228,14 @@ contract Arena {
     ///   zeroed by {claimPrize} before any transfer.
     mapping(uint256 challengeId => mapping(address player => uint256 amount)) public claimableOf;
 
+    /// @notice Wei each contributor put into a challenge's prize
+    ///   pool: the creator's seed plus sponsor top-ups. Entry fees
+    ///   are not contributions — they are the players' stake in
+    ///   the split, not refundable sponsor money. Historical after
+    ///   settlement: cancellation copies these amounts into
+    ///   {claimableOf} and leaves the record standing.
+    mapping(uint256 challengeId => mapping(address contributor => uint256 amount)) public contributionOf;
+
     /// @notice Championship points per season per player, awarded
     ///   when a season challenge finalizes (see {pointsForRank}).
     mapping(uint256 seasonId => mapping(address player => uint256 points)) public seasonPointsOf;
@@ -234,6 +259,7 @@ contract Arena {
     );
     event PrizeAdded(uint256 indexed challengeId, address indexed sponsor, uint256 amount, uint256 prizePool);
     event ChallengeFinalized(uint256 indexed challengeId, uint256 prizePool, uint256 paidRanks);
+    event ChallengeCancelled(uint256 indexed challengeId, uint256 refundedPool, uint256 refundedBond);
     event PrizeClaimed(uint256 indexed challengeId, address indexed player, uint256 amount);
     event SeasonCreated(uint256 indexed seasonId, address indexed creator, string title, uint256 endsAt);
     event ChallengeAttachedToSeason(uint256 indexed seasonId, uint256 indexed challengeId);
@@ -279,6 +305,8 @@ contract Arena {
     error PrizeClosed(uint256 challengeId);
     error ChallengeNotEnded(uint256 challengeId);
     error AlreadyFinalized(uint256 challengeId);
+    error ChallengeIsCancelled(uint256 challengeId);
+    error TooManySponsors(uint256 challengeId);
     error NothingToClaim(uint256 challengeId);
     error TransferFailed();
     error ReentrantClaim();
@@ -510,6 +538,7 @@ contract Arena {
         c.deadline = deadline;
         c.entryFee = entryFee;
         c.prizePool = seedPool;
+        if (seedPool > 0) _recordContribution(challengeId, c, msg.sender, seedPool);
         for (uint256 i = 0; i < prizeSharesBps.length; ++i) {
             c.prizeSharesBps.push(prizeSharesBps[i]);
         }
@@ -817,6 +846,22 @@ contract Arena {
         return c.hiddenRevealed && c.hiddenScoredCount == c.players.length;
     }
 
+    /// @dev Record a pool contribution, registering first-time
+    ///   contributors so cancellation can refund them. The cap is
+    ///   on distinct contributors, not top-ups: a known sponsor
+    ///   may always add more, a new one past {MAX_SPONSORS} may
+    ///   not join (their money would make the cancellation refund
+    ///   loop unbounded).
+    function _recordContribution(uint256 challengeId, Challenge storage c, address contributor, uint256 amount)
+        internal
+    {
+        if (contributionOf[challengeId][contributor] == 0) {
+            if (c.sponsors.length >= MAX_SPONSORS) revert TooManySponsors(challengeId);
+            c.sponsors.push(contributor);
+        }
+        contributionOf[challengeId][contributor] += amount;
+    }
+
     /// @notice Sponsor top-up: anyone may add to a challenge's prize
     ///   pool while it is still open. The pool freezes at the
     ///   deadline so the split finalization computes is the split
@@ -825,6 +870,7 @@ contract Arena {
         Challenge storage c = _challenge(challengeId);
         if (msg.value == 0) revert ZeroPrize();
         if (block.timestamp > c.deadline || c.finalized) revert PrizeClosed(challengeId);
+        _recordContribution(challengeId, c, msg.sender, msg.value);
         c.prizePool += msg.value;
         emit PrizeAdded(challengeId, msg.sender, msg.value, c.prizePool);
     }
@@ -1388,6 +1434,27 @@ contract Arena {
     /// @notice How many distinct players have scored on a challenge.
     function playerCount(uint256 challengeId) external view returns (uint256) {
         return _challenge(challengeId).players.length;
+    }
+
+    /// @notice How many distinct contributors a challenge's pool
+    ///   has (creator seed counts as the first when present).
+    function sponsorCount(uint256 challengeId) external view returns (uint256) {
+        return _challenge(challengeId).sponsors.length;
+    }
+
+    /// @notice Pool contributors in first-contribution order, one
+    ///   page at a time; amounts are in {contributionOf}.
+    function getSponsors(uint256 challengeId, uint256 offset, uint256 limit)
+        external
+        view
+        returns (address[] memory page)
+    {
+        address[] storage sponsors = _challenge(challengeId).sponsors;
+        uint256 count = _pageSize(sponsors.length, offset, limit);
+        page = new address[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            page[i] = sponsors[offset + i];
+        }
     }
 
     /// @notice Players in first-submission order, one page at a time.
