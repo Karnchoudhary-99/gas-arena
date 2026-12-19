@@ -594,6 +594,93 @@ contract Arena {
         emit SubmissionScored(challengeId, msg.sender, solution, solution.codehash, score, personalBest, newLeader);
     }
 
+    /// @notice The commitment a creator registers for hidden
+    ///   vectors: a hash of the inputs, expected return hashes and
+    ///   a secret salt. The salt must be a full-entropy random
+    ///   bytes32 kept secret until reveal — with a guessable salt
+    ///   (or none) anyone could brute-force likely hidden inputs
+    ///   against the commitment and overfit to them anyway.
+    function hiddenCommitmentFor(bytes[] memory inputs, bytes32[] memory expectedReturnHashes, bytes32 salt)
+        public
+        pure
+        returns (bytes32)
+    {
+        return keccak256(abi.encode(inputs, expectedReturnHashes, salt));
+    }
+
+    /// @notice Add a hidden-vector round to your challenge: commit
+    ///   to extra test vectors now, reveal them after the
+    ///   submission deadline, and every player's best solution is
+    ///   re-scored on them before prizes settle. A solution that
+    ///   hardcoded the public vectors fails here, however cheap it
+    ///   looked. `msg.value` is a reveal bond: returned to you when
+    ///   the round settles, split among the players if you never
+    ///   reveal and the challenge voids.
+    /// @dev Creator only, once, and only before anyone has scored —
+    ///   players must know the full rules before they enter, and
+    ///   the commitment must predate every solution it will judge.
+    ///   The reveal deadline sits after the submission deadline
+    ///   (revealing earlier would leak the vectors while entries
+    ///   are open), at most {MAX_REVEAL_WINDOW} past it, and inside
+    ///   the season window when the challenge belongs to a season.
+    /// @param commitment `hiddenCommitmentFor(hiddenInputs,
+    ///   hiddenExpectedHashes, salt)` with a secret random salt.
+    /// @param revealDeadline Last moment {revealHiddenVectors} may
+    ///   be called.
+    function enableHiddenRound(uint256 challengeId, bytes32 commitment, uint256 revealDeadline) external payable {
+        Challenge storage c = _challenge(challengeId);
+        if (msg.sender != c.creator) revert NotChallengeCreator(challengeId);
+        if (c.hiddenCommitment != bytes32(0)) revert HiddenAlreadyEnabled(challengeId);
+        if (commitment == bytes32(0)) revert HiddenCommitmentEmpty();
+        if (msg.value == 0) revert HiddenBondRequired();
+        if (c.submissions > 0) revert ChallengeHasSubmissions(challengeId);
+        if (block.timestamp > c.deadline) revert ChallengeClosed(challengeId);
+        if (revealDeadline <= c.deadline || revealDeadline > c.deadline + MAX_REVEAL_WINDOW) {
+            revert RevealDeadlineInvalid(challengeId);
+        }
+        if (c.inSeason && revealDeadline > _seasons[c.seasonId].endsAt) {
+            revert RevealDeadlineInvalid(challengeId);
+        }
+        c.hiddenCommitment = commitment;
+        c.revealDeadline = revealDeadline;
+        c.hiddenBond = msg.value;
+        emit HiddenRoundEnabled(challengeId, commitment, revealDeadline, msg.value);
+    }
+
+    /// @notice Hidden-round state in one call: whether a round is
+    ///   enabled, its commitment, reveal deadline and bond, whether
+    ///   it has been revealed or voided, how many hidden vectors
+    ///   were revealed, and how many of the challenge's players
+    ///   have been hidden-scored so far.
+    function hiddenStatus(uint256 challengeId)
+        external
+        view
+        returns (
+            bool enabled,
+            bytes32 commitment,
+            uint256 revealDeadline,
+            uint256 bond,
+            bool revealed,
+            bool voided,
+            uint256 hiddenVectors,
+            uint256 scoredPlayers,
+            uint256 totalPlayers
+        )
+    {
+        Challenge storage c = _challenge(challengeId);
+        return (
+            c.hiddenCommitment != bytes32(0),
+            c.hiddenCommitment,
+            c.revealDeadline,
+            c.hiddenBond,
+            c.hiddenRevealed,
+            c.hiddenVoided,
+            c.hiddenInputs.length,
+            c.hiddenScoredCount,
+            c.players.length
+        );
+    }
+
     /// @notice Sponsor top-up: anyone may add to a challenge's prize
     ///   pool while it is still open. The pool freezes at the
     ///   deadline so the split finalization computes is the split
