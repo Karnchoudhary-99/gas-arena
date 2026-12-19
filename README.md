@@ -45,6 +45,12 @@ state itself, so nobody has to trust a scoreboard server.
       (SumArray and PopCount — naive bit loop vs SWAR, 95% saved);
       anvil walkthrough and testnet steps in
       [docs/deploy.md](docs/deploy.md), demos simulated in CI
+- [x] Challenge cancellation: creator may cancel before anyone
+      enters (mistyped vector, wrong deadline), seed and sponsor
+      top-ups refund exactly to each contributor, hidden bond
+      returns, season challenges detach — but once a player has
+      entered, cancelling is refused, so nobody can cancel out
+      of paying a winner
 - [ ] Self-review checklist + public flip
 
 ## How scoring works
@@ -131,6 +137,17 @@ splits among the players. See
 spec, and `script/HiddenDemo.s.sol` for the overfitter getting
 caught live.
 
+## Cancellation
+
+Challenges are immutable once created, so a creator who spots a
+mistake can `cancelChallenge` — but only before anyone has scored.
+Seed and sponsor top-ups refund exactly to each contributor (the
+arena records contributions as they arrive), the hidden-round bond
+returns to the creator, and a season challenge detaches so the
+champion is never left waiting. Once a player enters, cancellation
+is refused outright. See [docs/cancellation.md](docs/cancellation.md)
+for the full spec.
+
 ## Try it
 
 ```bash
@@ -139,6 +156,7 @@ forge build                 # compile
 forge script script/Demo.s.sol   # naive vs optimized, prizes + season settled, proxy rejected
 forge script script/HiddenDemo.s.sol  # overfitter leads publicly, hidden round disqualifies it
 forge script script/ExamplesDemo.s.sol  # both seeded challenges: 66% and 95% saved
+forge script script/CancelDemo.s.sol    # cancel before entries: refunds pulled, entry fence
 ```
 
 ## Deploy
