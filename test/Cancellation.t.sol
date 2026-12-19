@@ -186,4 +186,90 @@ contract CancellationTest is Test {
         // Seed refund + bond, both claimable by the creator.
         assertEq(arena.claimableOf(id, creator), 1.3 ether);
     }
+
+    function testOnlyCreatorCanCancel() public {
+        uint256 id = _challenge(0, 1 ether);
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(Arena.NotChallengeCreator.selector, id));
+        arena.cancelChallenge(id);
+        assertFalse(arena.isCancelled(id));
+    }
+
+    function testCannotCancelAfterASubmission() public {
+        uint256 id = _challenge(0.1 ether, 1 ether);
+        vm.prank(alice);
+        arena.submit{value: 0.1 ether}(id, address(optimized));
+        // Even a free improvement path is closed: once anyone has
+        // entered, the creator cannot cancel out of the prize.
+        vm.prank(creator);
+        vm.expectRevert(abi.encodeWithSelector(Arena.ChallengeHasSubmissions.selector, id));
+        arena.cancelChallenge(id);
+    }
+
+    function testCannotCancelAfterDeadline() public {
+        uint256 id = _challenge(0, 1 ether);
+        vm.warp(block.timestamp + 1 days + 1);
+        vm.prank(creator);
+        vm.expectRevert(abi.encodeWithSelector(Arena.ChallengeClosed.selector, id));
+        arena.cancelChallenge(id);
+        // The no-players finalize path still settles it instead.
+        arena.finalize(id);
+        assertEq(arena.claimableOf(id, creator), 1 ether);
+    }
+
+    function testCannotCancelTwice() public {
+        uint256 id = _challenge(0, 1 ether);
+        vm.prank(creator);
+        arena.cancelChallenge(id);
+        vm.prank(creator);
+        vm.expectRevert(abi.encodeWithSelector(Arena.ChallengeIsCancelled.selector, id));
+        arena.cancelChallenge(id);
+        // Refund was credited once, not twice.
+        assertEq(arena.claimableOf(id, creator), 1 ether);
+    }
+
+    function testCancelledChallengeRejectsEverything() public {
+        uint256 id = _challenge(0, 1 ether);
+        (bytes[] memory inputs, bytes32[] memory expected) = _vectors();
+        bytes32 commitment = arena.hiddenCommitmentFor(inputs, expected, bytes32(uint256(7)));
+        vm.prank(creator);
+        arena.enableHiddenRound{value: 0.3 ether}(id, commitment, block.timestamp + 2 days);
+        vm.prank(creator);
+        arena.cancelChallenge(id);
+
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(Arena.ChallengeIsCancelled.selector, id));
+        arena.submit(id, address(optimized));
+
+        vm.prank(sponsor);
+        vm.expectRevert(abi.encodeWithSelector(Arena.ChallengeIsCancelled.selector, id));
+        arena.addPrize{value: 1 ether}(id);
+
+        // Reveal after the deadline is closed too: the bond was
+        // already refunded, there is nothing left to reveal for.
+        vm.warp(block.timestamp + 1 days + 1);
+        vm.expectRevert(abi.encodeWithSelector(Arena.ChallengeIsCancelled.selector, id));
+        arena.revealHiddenVectors(id, inputs, expected, bytes32(uint256(7)));
+
+        vm.expectRevert(abi.encodeWithSelector(Arena.ChallengeIsCancelled.selector, id));
+        arena.finalize(id);
+    }
+
+    function testCancelledChallengeCannotEnableHiddenOrJoinSeason() public {
+        uint256 id = _challenge(0, 0);
+        vm.prank(creator);
+        arena.cancelChallenge(id);
+
+        (bytes[] memory inputs, bytes32[] memory expected) = _vectors();
+        bytes32 commitment = arena.hiddenCommitmentFor(inputs, expected, bytes32(uint256(1)));
+        vm.prank(creator);
+        vm.expectRevert(abi.encodeWithSelector(Arena.ChallengeIsCancelled.selector, id));
+        arena.enableHiddenRound{value: 0.1 ether}(id, commitment, block.timestamp + 2 days);
+
+        vm.prank(creator);
+        uint256 seasonId = arena.createSeason("Season 1", block.timestamp + 7 days);
+        vm.prank(creator);
+        vm.expectRevert(abi.encodeWithSelector(Arena.ChallengeIsCancelled.selector, id));
+        arena.attachToSeason(seasonId, id);
+    }
 }
