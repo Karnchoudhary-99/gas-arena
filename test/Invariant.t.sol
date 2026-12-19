@@ -130,7 +130,7 @@ contract ArenaHandler is Test {
             shares[1] = 3_000;
             shares[2] = 2_000;
         }
-        uint256 deadline = block.timestamp + bound(lifetime, 1 hours, 3 days);
+        uint256 deadline = block.timestamp + bound(lifetime, 1 hours, 2 days);
         try arena.createChallenge{value: seed}(
             "Invariant challenge", inputs, expected, 200_000, deadline, entryFee, shares
         ) {}
@@ -162,7 +162,7 @@ contract ArenaHandler is Test {
         (,,,, uint256 deadline,,,) = arena.getChallenge(challengeId);
         (bytes[] memory inputs, bytes32[] memory expected) = _hiddenVectors();
         bytes32 commitment = arena.hiddenCommitmentFor(inputs, expected, HIDDEN_SALT);
-        try arena.enableHiddenRound{value: bound(bondAmount, 1, 1 ether)}(challengeId, commitment, deadline + 1 days) {
+        try arena.enableHiddenRound{value: bound(bondAmount, 1, 1 ether)}(challengeId, commitment, deadline + 7 days) {
             ++ghostHiddenEnabled;
         } catch {}
     }
@@ -215,7 +215,7 @@ contract ArenaHandler is Test {
     }
 
     function warp(uint256 secondsForward) external {
-        vm.warp(block.timestamp + bound(secondsForward, 1 hours, 2 days));
+        vm.warp(block.timestamp + bound(secondsForward, 1 hours, 12 hours));
     }
 }
 
@@ -243,7 +243,10 @@ contract InvariantTest is Test {
         }
         vm.deal(address(handler), 10_000 ether);
 
-        bytes4[] memory selectors = new bytes4[](10);
+        // Duplicates weight the picker: submissions, time passing
+        // and settlement actions are what move a challenge through
+        // its lifecycle, so they are drawn more often than setup.
+        bytes4[] memory selectors = new bytes4[](16);
         selectors[0] = ArenaHandler.createChallenge.selector;
         selectors[1] = ArenaHandler.addPrize.selector;
         selectors[2] = ArenaHandler.submit.selector;
@@ -254,6 +257,12 @@ contract InvariantTest is Test {
         selectors[7] = ArenaHandler.finalize.selector;
         selectors[8] = ArenaHandler.claimPrize.selector;
         selectors[9] = ArenaHandler.warp.selector;
+        selectors[10] = ArenaHandler.submit.selector;
+        selectors[11] = ArenaHandler.submit.selector;
+        selectors[12] = ArenaHandler.warp.selector;
+        selectors[13] = ArenaHandler.revealHiddenVectors.selector;
+        selectors[14] = ArenaHandler.finalize.selector;
+        selectors[15] = ArenaHandler.claimPrize.selector;
         targetSelector(FuzzSelector({addr: address(handler), selectors: selectors}));
         targetContract(address(handler));
     }
@@ -490,5 +499,40 @@ contract InvariantTest is Test {
             }
             if (hiddenScore > 0) assertGt(finalScore, 0, "hidden score without final");
         }
+    }
+
+    /// @notice Deterministic seeded walk through the handler: proof
+    ///   the campaign actions actually reach submissions, hidden
+    ///   rounds, reveals, finalization, cancellation and claims —
+    ///   so the invariants above are checked on settled state, not
+    ///   just on empty challenges. Fixed seed, so this is a
+    ///   regression test, not a coin flip.
+    function test_seededWalkReachesSettlement() public {
+        uint256 seed = 0x5eed;
+        for (uint256 i = 0; i < 800; ++i) {
+            seed = uint256(keccak256(abi.encode(seed, i)));
+            uint256 action = seed % 12;
+            uint256 a = seed >> 8;
+            uint256 b = seed >> 64;
+            uint256 c = seed >> 128;
+            if (action == 0) handler.createChallenge(a, b, c, seed);
+            else if (action == 1) handler.addPrize(a, b, c);
+            else if (action <= 4) handler.submit(a, b, c);
+            else if (action == 5) handler.enableHiddenRound(a, b);
+            else if (action == 6) handler.revealHiddenVectors(a);
+            else if (action == 7) handler.scoreHiddenBatch(a);
+            else if (action == 8) handler.cancelChallenge(a);
+            else if (action == 9) handler.finalize(a);
+            else if (action == 10) handler.claimPrize(a, b);
+            else handler.warp(a);
+        }
+        assertGt(handler.ghostSubmissions(), 0, "walk never submitted");
+        assertGt(handler.ghostHiddenEnabled(), 0, "walk never enabled a hidden round");
+        assertGt(handler.ghostReveals(), 0, "walk never revealed");
+        assertGt(handler.ghostFinalized(), 0, "walk never finalized");
+        assertGt(handler.ghostCancelled(), 0, "walk never cancelled");
+        assertGt(handler.ghostClaims(), 0, "walk never claimed");
+        // And the money invariant holds at the end of the walk.
+        invariant_ethConservation();
     }
 }
