@@ -179,5 +179,56 @@ contract PracticeTest is Test {
         assertTrue(passes);
         vm.expectRevert(abi.encodeWithSelector(Arena.ChallengeClosed.selector, challengeId));
         arena.submit(challengeId, address(optimized));
+
+        bytes[] memory inputs = new bytes[](1);
+        inputs[0] = bytes("x");
+        bytes32[] memory expected = new bytes32[](1);
+        expected[0] = arena.expectedHash(abi.encode(uint256(6)));
+        uint256 cancelledId =
+            arena.createChallenge("Soon cancelled", inputs, expected, 200_000, block.timestamp + 1 days);
+        arena.cancelChallenge(cancelledId);
+        address six = _etch(RETURNS_SIX);
+        (bool cancelledPasses,,,) = arena.practiceScore(cancelledId, six);
+        assertTrue(cancelledPasses);
+    }
+
+    function testBreakdownSumsToPracticeScore() public view {
+        (uint8 failure, uint8[] memory vectorFailures, uint256[] memory gasUsed) =
+            arena.practiceBreakdown(challengeId, address(naive));
+        assertEq(failure, arena.PRACTICE_OK());
+        assertEq(vectorFailures.length, 2);
+        assertEq(gasUsed.length, 2);
+        assertEq(vectorFailures[0], arena.PRACTICE_OK());
+        assertEq(vectorFailures[1], arena.PRACTICE_OK());
+        assertGt(gasUsed[0], 0);
+        assertGt(gasUsed[1], 0);
+        (, uint256 score,,) = arena.practiceScore(challengeId, address(naive));
+        assertEq(gasUsed[0] + gasUsed[1], score);
+    }
+
+    function testBreakdownRunsEveryVectorPastFailure() public {
+        // Wrong on vector 1 only: vector 0 still measured, and
+        // the overall failure is the first (only) vector failure.
+        SecondVectorWrong wrong = new SecondVectorWrong();
+        (uint8 failure, uint8[] memory vectorFailures, uint256[] memory gasUsed) =
+            arena.practiceBreakdown(challengeId, address(wrong));
+        assertEq(failure, arena.PRACTICE_WRONG_ANSWER());
+        assertEq(vectorFailures[0], arena.PRACTICE_OK());
+        assertEq(vectorFailures[1], arena.PRACTICE_WRONG_ANSWER());
+        assertGt(gasUsed[0], 0);
+        assertGt(gasUsed[1], 0);
+    }
+
+    function testBreakdownGateFailureRunsNoVectors() public view {
+        (uint8 failure, uint8[] memory vectorFailures, uint256[] memory gasUsed) =
+            arena.practiceBreakdown(challengeId, alice);
+        assertEq(failure, arena.PRACTICE_NOT_CONTRACT());
+        assertEq(vectorFailures.length, 0);
+        assertEq(gasUsed.length, 0);
+    }
+
+    function testBreakdownUnknownChallengeReverts() public {
+        vm.expectRevert(abi.encodeWithSelector(Arena.UnknownChallenge.selector, 99));
+        arena.practiceBreakdown(99, address(optimized));
     }
 }

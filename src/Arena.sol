@@ -1540,6 +1540,17 @@ contract Arena {
         bool ok;
         bool tooLarge;
         bytes memory returnData;
+        // Pre-expand memory past the largest returndata copy
+        // before the snapshot: otherwise the measured delta
+        // includes memory-expansion gas that depends on what
+        // the caller allocated earlier in the call, and the
+        // same solution would score a few gas differently via
+        // {submit}, {practiceScore} and {practiceBreakdown}.
+        // The expansion is paid once, outside the measurement;
+        // the copy itself stays inside it, identically for all.
+        assembly {
+            mstore(add(mload(0x40), add(MAX_RETURN_BYTES, 0x20)), 0)
+        }
         uint256 before = gasleft();
         assembly {
             ok := staticcall(gasCap, solution, add(callData, 0x20), mload(callData), 0, 0)
