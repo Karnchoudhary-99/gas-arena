@@ -63,6 +63,11 @@ state itself, so nobody has to trust a scoreboard server.
       per vector, and `previewSubmission` promises the rank,
       leader gap and entry fee before you submit — the score
       practice measures is the score submit records
+- [x] Discovery and profiles: creator/player/season indexes,
+      `recentChallenges` newest-first and `openChallenges`
+      soonest-deadline-first feeds, and one-call `playerProfile`
+      / `creatorProfile` records — a fresh client needs no event
+      indexer to render a home screen or a player's history
 - [ ] Self-review checklist + public flip
 
 ## How scoring works
@@ -173,6 +178,18 @@ never promise the lead, closed challenges stay practisable, and
 hidden vectors stay secret. See
 [docs/practice.md](docs/practice.md) for the full spec.
 
+## Discovery
+
+Chain state alone answers the client's questions: `recentChallenges`
+(newest first) and `openChallenges` (accepting submissions, soonest
+deadline first, with the total for paging) feed the home screen;
+creator and player indexes list what an address published or
+entered; `playerProfile` aggregates entered/leading/wins/podiums/
+disqualifications/claimable (a disqualified overfitter's public lead
+never counts) and `creatorProfile` partitions a creator's
+challenges by lifecycle. See [docs/discovery.md](docs/discovery.md)
+for the full spec.
+
 ## Try it
 
 ```bash
@@ -183,6 +200,7 @@ forge script script/HiddenDemo.s.sol  # overfitter leads publicly, hidden round 
 forge script script/ExamplesDemo.s.sol  # both seeded challenges: 66% and 95% saved
 forge script script/CancelDemo.s.sol    # cancel before entries: refunds pulled, entry fence
 forge script script/PracticeDemo.s.sol  # dry-run, breakdown, preview, then submit exact
+forge script script/DiscoveryDemo.s.sol  # feeds, indexes and profiles from state alone
 ```
 
 ## Testing
