@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.39;
+
+import {Test} from "forge-std/Test.sol";
+import {Arena} from "../src/Arena.sol";
+import {SumArrayNaive, SumArrayOptimized} from "../src/examples/SumArray.sol";
+import {HardcodedSumSolution} from "../src/examples/HardcodedSum.sol";
+
+/// @dev Correct SumArray answer that burns extra gas first, so the
+///   campaign field has a deterministic slow tail.
+contract InvariantSlowSum {
+    function solve(bytes calldata input) external pure returns (bytes memory) {
+        uint256 acc = 0;
+        for (uint256 i = 0; i < 2_000; ++i) {
+            acc += i;
+        }
+        uint256[] memory values = abi.decode(input, (uint256[]));
+        uint256 sum = 0;
+        for (uint256 i = 0; i < values.length; ++i) {
+            sum += values[i];
+        }
+        return abi.encode(sum + acc * 0);
+    }
+}
+
+/// @notice Stateful-fuzz handler: drives the arena through random
+///   interleavings of the whole lifecycle — create, sponsor, enter,
+///   hidden round, reveal (or withhold), hidden scoring, cancel,
+///   finalize, claim, and time passing — from a fixed actor set, so
+///   the invariants can account for every wei and every player.
+/// @dev The handler itself is the challenge creator (seed and bond
+///   money is its own); players and sponsors are pranked EOAs. Every
+///   arena call is wrapped in try/catch: a reverting action is a
+///   legal move the campaign may attempt (finalize too early, cancel
+///   after entries, reveal with the window shut) and must simply
+///   leave state untouched for the invariants to re-check.
+contract ArenaHandler is Test {
+    Arena public arena;
+    address[] public actors;
+    address[] public solutions;
+
+    /// @notice Wei successfully claimed per challenge, tracked here
+    ///   because the arena zeroes claimable on payout — without this
+    ///   ghost total, "settled claimable sums to pool + bond" could
+    ///   not be checked after the first claim.
+    mapping(uint256 challengeId => uint256 weiClaimed) public ghostClaimed;
+
+    uint256 internal constant MAX_CHALLENGES = 5;
+    bytes32 internal constant HIDDEN_SALT = keccak256("invariant-hidden-salt");
+
+    receive() external payable {}
+
+    constructor(Arena arena_, address[] memory actors_, address[] memory solutions_) {
+        arena = arena_;
+        actors = actors_;
+        solutions = solutions_;
+    }
+
+    /// @dev Public vectors the hardcoded overfitter passes (length 3
+    ///   sums to 6, length 5 sums to 150) and every honest solution
+    ///   also passes, so all four solutions can enter.
+    function _publicVectors() internal pure returns (bytes[] memory inputs, bytes32[] memory expected) {
+        uint256[] memory a = new uint256[](3);
+        a[0] = 1;
+        a[1] = 2;
+        a[2] = 3;
+        uint256[] memory b = new uint256[](5);
+        b[0] = 10;
+        b[1] = 20;
+        b[2] = 30;
+        b[3] = 40;
+        b[4] = 50;
+        inputs = new bytes[](2);
+        inputs[0] = abi.encode(a);
+        inputs[1] = abi.encode(b);
+        expected = new bytes32[](2);
+        expected[0] = keccak256(abi.encode(abi.encode(uint256(6))));
+        expected[1] = keccak256(abi.encode(abi.encode(uint256(150))));
+    }
+
+    /// @dev One hidden vector the overfitter fails (length 2 is not
+    ///   one of its canned lengths) and honest solutions pass.
+    function _hiddenVectors() internal pure returns (bytes[] memory inputs, bytes32[] memory expected) {
+        uint256[] memory a = new uint256[](2);
+        a[0] = 7;
+        a[1] = 8;
+        inputs = new bytes[](1);
+        inputs[0] = abi.encode(a);
+        expected = new bytes32[](1);
+        expected[0] = keccak256(abi.encode(abi.encode(uint256(15))));
+    }
+
+    function _pick(uint256 seed) internal view returns (bool ok, uint256 challengeId) {
+        uint256 count = arena.challengeCount();
+        if (count == 0) return (false, 0);
+        return (true, seed % count);
+    }
+
+    function createChallenge(uint256 seedAmount, uint256 feeChoice, uint256 sharesChoice, uint256 lifetime) external {
+        if (arena.challengeCount() >= MAX_CHALLENGES) return;
+        (bytes[] memory inputs, bytes32[] memory expected) = _publicVectors();
+        uint256 seed = bound(seedAmount, 0, 2 ether);
+        uint256 entryFee = feeChoice % 3 == 0 ? 0 : (feeChoice % 3 == 1 ? 0.01 ether : 0.1 ether);
+        uint16[] memory shares;
+        uint256 pick = sharesChoice % 4;
+        if (pick == 0) {
+            shares = new uint16[](0); // winner-take-all
+        } else if (pick == 1) {
+            shares = new uint16[](1);
+            shares[0] = 10_000;
+        } else if (pick == 2) {
+            shares = new uint16[](2);
+            shares[0] = 6_000;
+            shares[1] = 4_000;
+        } else {
+            shares = new uint16[](3);
+            shares[0] = 5_000;
+            shares[1] = 3_000;
+            shares[2] = 2_000;
+        }
+        uint256 deadline = block.timestamp + bound(lifetime, 1 hours, 3 days);
+        try arena.createChallenge{value: seed}(
+            "Invariant challenge", inputs, expected, 200_000, deadline, entryFee, shares
+        ) {}
+            catch {}
+    }
+
+    function addPrize(uint256 challengeSeed, uint256 actorSeed, uint256 amount) external {
+        (bool ok, uint256 challengeId) = _pick(challengeSeed);
+        if (!ok) return;
+        vm.prank(actors[actorSeed % actors.length]);
+        try arena.addPrize{value: bound(amount, 1, 1 ether)}(challengeId) {} catch {}
+    }
+
+    function submit(uint256 challengeSeed, uint256 actorSeed, uint256 solutionSeed) external {
+        (bool ok, uint256 challengeId) = _pick(challengeSeed);
+        if (!ok) return;
+        address player = actors[actorSeed % actors.length];
+        (uint256 entryFee,,,) = arena.getPrizeInfo(challengeId);
+        uint256 fee = arena.bestOf(challengeId, player) == 0 ? entryFee : 0;
+        vm.prank(player);
+        try arena.submit{value: fee}(challengeId, solutions[solutionSeed % solutions.length]) {} catch {}
+    }
+
+    function enableHiddenRound(uint256 challengeSeed, uint256 bondAmount) external {
+        (bool ok, uint256 challengeId) = _pick(challengeSeed);
+        if (!ok) return;
+        (,,,, uint256 deadline,,,) = arena.getChallenge(challengeId);
+        (bytes[] memory inputs, bytes32[] memory expected) = _hiddenVectors();
+        bytes32 commitment = arena.hiddenCommitmentFor(inputs, expected, HIDDEN_SALT);
+        try arena.enableHiddenRound{value: bound(bondAmount, 1, 1 ether)}(challengeId, commitment, deadline + 1 days) {}
+            catch {}
+    }
+
+    function revealHiddenVectors(uint256 challengeSeed) external {
+        (bool ok, uint256 challengeId) = _pick(challengeSeed);
+        if (!ok) return;
+        (bytes[] memory inputs, bytes32[] memory expected) = _hiddenVectors();
+        try arena.revealHiddenVectors(challengeId, inputs, expected, HIDDEN_SALT) {} catch {}
+    }
+
+    function scoreHiddenBatch(uint256 challengeSeed) external {
+        (bool ok, uint256 challengeId) = _pick(challengeSeed);
+        if (!ok) return;
+        try arena.scoreHiddenBatch(challengeId, 0, 100) {} catch {}
+    }
+
+    function cancelChallenge(uint256 challengeSeed) external {
+        (bool ok, uint256 challengeId) = _pick(challengeSeed);
+        if (!ok) return;
+        try arena.cancelChallenge(challengeId) {} catch {}
+    }
+
+    function finalize(uint256 challengeSeed) external {
+        (bool ok, uint256 challengeId) = _pick(challengeSeed);
+        if (!ok) return;
+        try arena.finalize(challengeId) {} catch {}
+    }
+
+    function claimPrize(uint256 challengeSeed, uint256 actorSeed) external {
+        (bool ok, uint256 challengeId) = _pick(challengeSeed);
+        if (!ok) return;
+        // The handler is the creator, so it is also a claimable
+        // holder (seed refunds, bond returns, empty-field pool).
+        address claimer =
+            actorSeed % (actors.length + 1) == actors.length ? address(this) : actors[actorSeed % actors.length];
+        uint256 amount = arena.claimableOf(challengeId, claimer);
+        if (amount == 0) return;
+        vm.prank(claimer);
+        try arena.claimPrize(challengeId) {
+            ghostClaimed[challengeId] += amount;
+        } catch {}
+    }
+
+    function warp(uint256 secondsForward) external {
+        vm.warp(block.timestamp + bound(secondsForward, 1 hours, 2 days));
+    }
+}
+
+contract InvariantTest is Test {
+    Arena internal arena;
+    ArenaHandler internal handler;
+    address[] internal actors;
+
+    receive() external payable {}
+
+    function setUp() public {
+        arena = new Arena();
+        actors.push(makeAddr("alice"));
+        actors.push(makeAddr("bob"));
+        actors.push(makeAddr("carol"));
+        actors.push(makeAddr("sponsor"));
+        address[] memory solutions = new address[](4);
+        solutions[0] = address(new SumArrayOptimized());
+        solutions[1] = address(new SumArrayNaive());
+        solutions[2] = address(new InvariantSlowSum());
+        solutions[3] = address(new HardcodedSumSolution());
+        handler = new ArenaHandler(arena, actors, solutions);
+        for (uint256 i = 0; i < actors.length; ++i) {
+            vm.deal(actors[i], 10_000 ether);
+        }
+        vm.deal(address(handler), 10_000 ether);
+
+        bytes4[] memory selectors = new bytes4[](10);
+        selectors[0] = ArenaHandler.createChallenge.selector;
+        selectors[1] = ArenaHandler.addPrize.selector;
+        selectors[2] = ArenaHandler.submit.selector;
+        selectors[3] = ArenaHandler.enableHiddenRound.selector;
+        selectors[4] = ArenaHandler.revealHiddenVectors.selector;
+        selectors[5] = ArenaHandler.scoreHiddenBatch.selector;
+        selectors[6] = ArenaHandler.cancelChallenge.selector;
+        selectors[7] = ArenaHandler.finalize.selector;
+        selectors[8] = ArenaHandler.claimPrize.selector;
+        selectors[9] = ArenaHandler.warp.selector;
+        targetSelector(FuzzSelector({addr: address(handler), selectors: selectors}));
+        targetContract(address(handler));
+    }
+
+    /// @dev Every address that can ever hold a claimable balance in
+    ///   this campaign: the pranked actors plus the handler-creator.
+    function _claimableSum(uint256 challengeId) internal view returns (uint256 total) {
+        for (uint256 i = 0; i < actors.length; ++i) {
+            total += arena.claimableOf(challengeId, actors[i]);
+        }
+        total += arena.claimableOf(challengeId, address(handler));
+    }
+
+    /// @notice The arena's ETH balance is exactly the money its
+    ///   accounting says it holds: unsettled pools and hidden bonds,
+    ///   plus claimable balances not yet pulled. No wei is created,
+    ///   stranded outside the accounting, or paid twice — across
+    ///   every interleaving the campaign can reach, including voids
+    ///   and cancellations.
+    function invariant_ethConservation() public view {
+        uint256 accounted = 0;
+        uint256 count = arena.challengeCount();
+        for (uint256 id = 0; id < count; ++id) {
+            (, uint256 pool, bool finalized,) = arena.getPrizeInfo(id);
+            (,,, uint256 bond,,,,,) = arena.hiddenStatus(id);
+            bool settled = finalized || arena.isCancelled(id);
+            if (!settled) accounted += pool + bond;
+            accounted += _claimableSum(id);
+        }
+        assertEq(address(arena).balance, accounted, "arena balance != accounted ETH");
+    }
+}
