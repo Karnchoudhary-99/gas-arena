@@ -48,6 +48,17 @@ contract Arena {
     ///   unbounded code would make the anti-cheat bytecode scan in
     ///   {submit} unbounded too — the cap keeps both honest.
     uint256 public constant MAX_SOLUTION_BYTES = 24_576;
+    /// @notice Longest reveal window a hidden round may set after
+    ///   the submission deadline. Bounds how long prizes and season
+    ///   settlement can wait on a creator's reveal.
+    uint256 public constant MAX_REVEAL_WINDOW = 30 days;
+    /// @notice {HiddenDisqualified} reason: the best solution's code
+    ///   changed after it scored on the public vectors.
+    uint8 public constant DQ_CODE_CHANGED = 1;
+    /// @notice {HiddenDisqualified} reason: the best solution failed
+    ///   a hidden vector (wrong answer, revert, gas cap, oversized
+    ///   return — the failing vector index is in the event).
+    uint8 public constant DQ_VECTOR_FAILED = 2;
 
     struct Challenge {
         address creator;
@@ -89,6 +100,33 @@ contract Arena {
         ///   flag is what separates "season 0" from "no season").
         uint256 seasonId;
         bool inSeason;
+        /// @notice Commitment to the hidden vectors, or zero when
+        ///   the challenge has no hidden round. Set by
+        ///   {enableHiddenRound} before any submission, so the
+        ///   hidden vectors are fixed before anyone's solution is
+        ///   known — the creator cannot tailor them to the field.
+        bytes32 hiddenCommitment;
+        /// @notice Last moment the hidden vectors may be revealed:
+        ///   after `deadline` (revealing earlier would leak them
+        ///   while submissions are open) and at most
+        ///   {MAX_REVEAL_WINDOW} past it.
+        uint256 revealDeadline;
+        /// @notice Creator bond for revealing on time, held apart
+        ///   from the prize pool. Returned to the creator when the
+        ///   round settles; split among the players if the reveal
+        ///   never comes and the challenge voids.
+        uint256 hiddenBond;
+        bool hiddenRevealed;
+        /// @notice True when finalization voided the challenge
+        ///   because the hidden vectors were never revealed.
+        bool hiddenVoided;
+        /// @dev Hidden vectors, stored only at reveal time so the
+        ///   whole round is auditable from chain state afterwards.
+        bytes[] hiddenInputs;
+        bytes32[] hiddenExpectedReturnHashes;
+        /// @notice Players whose best solution has been re-scored
+        ///   (or disqualified) on the hidden vectors.
+        uint256 hiddenScoredCount;
     }
 
     /// @notice A season: a creator's series of challenges whose
@@ -134,6 +172,36 @@ contract Arena {
     /// @notice Best (lowest) score per challenge per player; 0 = none.
     mapping(uint256 challengeId => mapping(address player => uint256 score)) public bestOf;
 
+    /// @notice The solution contract that set each player's best
+    ///   public score. The hidden round re-scores exactly this
+    ///   contract — a player cannot swap in a different solution
+    ///   once the hidden vectors are known.
+    mapping(uint256 challengeId => mapping(address player => address solution)) public bestSolutionOf;
+
+    /// @notice Codehash of {bestSolutionOf} when it scored. If the
+    ///   code at that address differs at hidden-scoring time, the
+    ///   player is disqualified instead of re-scored.
+    mapping(uint256 challengeId => mapping(address player => bytes32 codeHash)) public bestCodeHashOf;
+
+    /// @notice Gas each player's best solution burned on the hidden
+    ///   vectors; 0 until scored (and for disqualified players).
+    mapping(uint256 challengeId => mapping(address player => uint256 score)) public hiddenScoreOf;
+
+    /// @notice Public best + hidden score once hidden scoring has
+    ///   run for a player; 0 until then and for disqualified
+    ///   players. Final ranking, prizes and season points all read
+    ///   this once a hidden round completes.
+    mapping(uint256 challengeId => mapping(address player => uint256 score)) public finalScoreOf;
+
+    /// @notice True once a player's hidden scoring has run, whether
+    ///   they qualified or were disqualified.
+    mapping(uint256 challengeId => mapping(address player => bool scored)) public hiddenScoredOf;
+
+    /// @notice True when hidden scoring disqualified a player
+    ///   (code changed, or a hidden vector failed). Their public
+    ///   history stands; they take no final rank, prize or points.
+    mapping(uint256 challengeId => mapping(address player => bool disqualified)) public disqualifiedOf;
+
     /// @dev Submission number (1-based) at which each player's current
     ///   best was set. Leaderboard ties break toward whoever reached
     ///   the score first, matching the leader rule in {submit}.
@@ -172,6 +240,11 @@ contract Arena {
     event SeasonPointsAwarded(
         uint256 indexed seasonId, uint256 indexed challengeId, address indexed player, uint256 rank, uint256 points
     );
+    event HiddenRoundEnabled(uint256 indexed challengeId, bytes32 commitment, uint256 revealDeadline, uint256 bond);
+    event HiddenVectorsRevealed(uint256 indexed challengeId, uint256 vectors);
+    event HiddenScored(uint256 indexed challengeId, address indexed player, uint256 hiddenScore, uint256 finalScore);
+    event HiddenDisqualified(uint256 indexed challengeId, address indexed player, uint8 reason, uint256 vector);
+    event HiddenRoundVoided(uint256 indexed challengeId, uint256 bond, uint256 players);
     event SubmissionScored(
         uint256 indexed challengeId,
         address indexed player,
@@ -218,6 +291,19 @@ contract Arena {
     error ChallengeAlreadyInSeason(uint256 challengeId);
     error ChallengeHasSubmissions(uint256 challengeId);
     error DeadlineAfterSeasonEnd(uint256 challengeId);
+    error HiddenAlreadyEnabled(uint256 challengeId);
+    error HiddenCommitmentEmpty();
+    error HiddenBondRequired();
+    error RevealDeadlineInvalid(uint256 challengeId);
+    error HiddenNotEnabled(uint256 challengeId);
+    error HiddenAlreadyRevealed(uint256 challengeId);
+    error RevealTooEarly(uint256 challengeId);
+    error RevealWindowClosed(uint256 challengeId);
+    error CommitmentMismatch(uint256 challengeId);
+    error HiddenNotRevealed(uint256 challengeId);
+    error HiddenScoringIncomplete(uint256 challengeId, uint256 scored, uint256 players);
+    error PlayerNotScored(uint256 challengeId, address player);
+    error AlreadyHiddenScored(uint256 challengeId, address player);
 
     /// @notice True when `solution` is an EIP-1167 minimal proxy:
     ///   45 bytes of forwarding code around a 20-byte implementation
@@ -483,6 +569,8 @@ contract Arena {
         if (personalBest) {
             bestOf[challengeId][msg.sender] = score;
             _bestSeq[challengeId][msg.sender] = c.submissions;
+            bestSolutionOf[challengeId][msg.sender] = solution;
+            bestCodeHashOf[challengeId][msg.sender] = solution.codehash;
         }
         bool newLeader = c.leader == address(0) || score < c.bestScore;
         if (newLeader) {
