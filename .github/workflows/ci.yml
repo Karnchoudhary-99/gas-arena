@@ -16,4 +16,5 @@ jobs:
       - run: forge script script/Demo.s.sol
       - run: forge script script/HiddenDemo.s.sol
       - run: forge script script/ExamplesDemo.s.sol
+      - run: forge script script/CancelDemo.s.sol
       - run: forge script script/Deploy.s.sol
