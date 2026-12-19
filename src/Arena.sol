@@ -1975,6 +1975,36 @@ contract Arena {
         }
     }
 
+    /// @notice A creator's whole arena record in one call:
+    ///   challenges and seasons published, how many are open,
+    ///   awaiting finalization, finalized or cancelled, what the
+    ///   creator put into their own pools, and unclaimed wei
+    ///   sitting on their challenges (returned bonds, cancellation
+    ///   refunds, no-player pools). The counts partition the
+    ///   challenges: open + awaitingFinalization + finalized +
+    ///   cancelled always equals the total. An address that never
+    ///   created anything gets an all-zero profile.
+    function creatorProfile(address creator) external view returns (CreatorProfile memory profile) {
+        uint256[] storage created = _creatorChallenges[creator];
+        profile.challenges = created.length;
+        profile.seasons = _creatorSeasons[creator].length;
+        for (uint256 i = 0; i < created.length; ++i) {
+            uint256 challengeId = created[i];
+            Challenge storage c = _challenges[challengeId];
+            profile.totalContributed += contributionOf[challengeId][creator];
+            profile.claimable += claimableOf[challengeId][creator];
+            if (c.cancelled) {
+                ++profile.cancelled;
+            } else if (c.finalized) {
+                ++profile.finalized;
+            } else if (block.timestamp <= c.deadline) {
+                ++profile.open;
+            } else {
+                ++profile.awaitingFinalization;
+            }
+        }
+    }
+
     /// @notice How many challenges a creator has published.
     function creatorChallengeCount(address creator) external view returns (uint256) {
         return _creatorChallenges[creator].length;
