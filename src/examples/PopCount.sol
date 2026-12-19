@@ -35,10 +35,13 @@ contract PopCountOptimized is ISolution {
             x = (x & 0x3333333333333333333333333333333333333333333333333333333333333333)
                 + ((x >> 2) & 0x3333333333333333333333333333333333333333333333333333333333333333);
             x = (x + (x >> 4)) & 0x0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f;
-            x += x >> 8;
-            x += x >> 16;
-            x += x >> 32;
-            x += x >> 64;
+            // Each fold must mask off the neighbouring field's
+            // partial sum, or it bleeds into the count's high bits
+            // (an unmasked fold returns 262 for a 6-bit word).
+            x = (x + (x >> 8)) & 0x00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff;
+            x = (x + (x >> 16)) & 0x0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff;
+            x = (x + (x >> 32)) & 0x00000000ffffffff00000000ffffffff00000000ffffffff00000000ffffffff;
+            x = (x + (x >> 64)) & 0x0000000000000000ffffffffffffffff0000000000000000ffffffffffffffff;
             x += x >> 128;
         }
         return abi.encode(x & 0x1ff);
