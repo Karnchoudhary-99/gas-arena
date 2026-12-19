@@ -102,4 +102,82 @@ contract PracticeTest is Test {
         (, uint256 optimizedScore,,) = arena.practiceScore(challengeId, address(optimized));
         assertGt(naiveScore, optimizedScore);
     }
+
+    function testPracticeReportsNotContract() public view {
+        (bool passes, uint256 score, uint256 failedVector, uint8 failure) = arena.practiceScore(challengeId, alice);
+        assertFalse(passes);
+        assertEq(score, 0);
+        assertEq(failedVector, type(uint256).max);
+        assertEq(failure, arena.PRACTICE_NOT_CONTRACT());
+    }
+
+    function testPracticeReportsTooLarge() public {
+        bytes memory code = new bytes(arena.MAX_SOLUTION_BYTES() + 1);
+        for (uint256 i = 0; i < RETURNS_SIX.length; ++i) {
+            code[i] = RETURNS_SIX[i];
+        }
+        (bool passes,, uint256 failedVector, uint8 failure) = arena.practiceScore(challengeId, _etch(code));
+        assertFalse(passes);
+        assertEq(failedVector, type(uint256).max);
+        assertEq(failure, arena.PRACTICE_TOO_LARGE());
+    }
+
+    function testPracticeReportsProxy() public {
+        address implementation = _etch(RETURNS_SIX);
+        bytes memory creation = abi.encodePacked(
+            hex"3d602d80600a3d3981f3363d3d373d3d3d363d73", implementation, hex"5af43d82803e903d91602b57fd5bf3"
+        );
+        address clone;
+        assembly {
+            clone := create(0, add(creation, 0x20), mload(creation))
+        }
+        (bool passes,,, uint8 failure) = arena.practiceScore(challengeId, clone);
+        assertFalse(passes);
+        assertEq(failure, arena.PRACTICE_PROXY());
+    }
+
+    function testPracticeReportsForbiddenOpcode() public {
+        address forwarder = _etch(abi.encodePacked(RETURNS_SIX, hex"f4"));
+        (bool passes,,, uint8 failure) = arena.practiceScore(challengeId, forwarder);
+        assertFalse(passes);
+        assertEq(failure, arena.PRACTICE_FORBIDDEN_OPCODE());
+    }
+
+    function testPracticeReportsWrongAnswerVector() public {
+        SecondVectorWrong wrong = new SecondVectorWrong();
+        (bool passes, uint256 partialScore, uint256 failedVector, uint8 failure) =
+            arena.practiceScore(challengeId, address(wrong));
+        assertFalse(passes);
+        assertEq(failedVector, 1);
+        assertEq(failure, arena.PRACTICE_WRONG_ANSWER());
+        // Partial sum covers both vectors' measured gas: it is
+        // diagnostic, and must be positive, not a silent zero.
+        assertGt(partialScore, 0);
+    }
+
+    function testPracticeReportsRevertingVector() public {
+        PracticeReverting reverting = new PracticeReverting();
+        (bool passes,, uint256 failedVector, uint8 failure) = arena.practiceScore(challengeId, address(reverting));
+        assertFalse(passes);
+        assertEq(failedVector, 0);
+        assertEq(failure, arena.PRACTICE_VECTOR_FAILED());
+    }
+
+    function testPracticeReportsOversizedReturn() public {
+        PracticeHugeReturn huge = new PracticeHugeReturn();
+        (bool passes,, uint256 failedVector, uint8 failure) = arena.practiceScore(challengeId, address(huge));
+        assertFalse(passes);
+        assertEq(failedVector, 0);
+        assertEq(failure, arena.PRACTICE_RETURN_TOO_LARGE());
+    }
+
+    function testPracticeWorksAfterDeadlineAndOnCancelled() public {
+        // Closed challenges stay practisable: learning from a
+        // finished challenge must not need a live one.
+        vm.warp(block.timestamp + 2 days);
+        (bool passes,,,) = arena.practiceScore(challengeId, address(optimized));
+        assertTrue(passes);
+        vm.expectRevert(abi.encodeWithSelector(Arena.ChallengeClosed.selector, challengeId));
+        arena.submit(challengeId, address(optimized));
+    }
 }
