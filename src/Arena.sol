@@ -1935,6 +1935,78 @@ contract Arena {
         gapToLeader = score - leaderScore;
     }
 
+    /// @notice How many challenges a creator has published.
+    function creatorChallengeCount(address creator) external view returns (uint256) {
+        return _creatorChallenges[creator].length;
+    }
+
+    /// @notice A creator's challenges in creation order, paged
+    ///   like {getPlayers}: empty page past the end, limit clamped.
+    function getCreatorChallenges(address creator, uint256 offset, uint256 limit)
+        external
+        view
+        returns (uint256[] memory page)
+    {
+        return _pageIds(_creatorChallenges[creator], offset, limit);
+    }
+
+    /// @notice How many seasons a creator has opened.
+    function creatorSeasonCount(address creator) external view returns (uint256) {
+        return _creatorSeasons[creator].length;
+    }
+
+    /// @notice A creator's seasons in creation order, paged like
+    ///   {getCreatorChallenges}.
+    function getCreatorSeasons(address creator, uint256 offset, uint256 limit)
+        external
+        view
+        returns (uint256[] memory page)
+    {
+        return _pageIds(_creatorSeasons[creator], offset, limit);
+    }
+
+    /// @notice How many distinct challenges a player has entered
+    ///   (first scored submission in each; improvements do not
+    ///   re-enter). Zero for an address that never scored.
+    function playerChallengeCount(address player) external view returns (uint256) {
+        return _playerChallenges[player].length;
+    }
+
+    /// @notice Challenges a player entered, in first-entry order,
+    ///   paged like {getCreatorChallenges}.
+    function getPlayerChallenges(address player, uint256 offset, uint256 limit)
+        external
+        view
+        returns (uint256[] memory page)
+    {
+        return _pageIds(_playerChallenges[player], offset, limit);
+    }
+
+    /// @notice Newest challenges first, paged: offset 0 is the
+    ///   most recently created challenge. The discovery feed a
+    ///   client renders on its home screen, straight from state.
+    function recentChallenges(uint256 offset, uint256 limit) external view returns (uint256[] memory page) {
+        uint256 total = _challenges.length;
+        uint256 count = _pageSize(total, offset, limit);
+        page = new uint256[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            page[i] = total - 1 - offset - i;
+        }
+    }
+
+    /// @dev One page of a stored id list.
+    function _pageIds(uint256[] storage ids, uint256 offset, uint256 limit)
+        internal
+        view
+        returns (uint256[] memory page)
+    {
+        uint256 count = _pageSize(ids.length, offset, limit);
+        page = new uint256[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            page[i] = ids[offset + i];
+        }
+    }
+
     /// @dev Strict ranking order: lower score first, earlier best
     ///   breaks a tie. Sequence numbers are unique per challenge, so
     ///   the order is total — no two players ever compare equal.
