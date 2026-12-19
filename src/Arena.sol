@@ -684,6 +684,46 @@ contract Arena {
         return (true, score, type(uint256).max, PRACTICE_OK);
     }
 
+    /// @notice Per-vector practice breakdown: where the gas goes,
+    ///   vector by vector. Unlike {practiceScore}, which stops at
+    ///   the first failure exactly as {submit} does, the breakdown
+    ///   runs every vector — a player fixing vector 1 wants to
+    ///   know vector 4 is also wrong in the same call, and a
+    ///   player golfing wants the expensive vector named, not
+    ///   just the total.
+    /// @dev `vectorFailures[i]` is PRACTICE_OK or the PRACTICE_*
+    ///   code for that vector; `gasUsed[i]` is its measured gas
+    ///   (for a failing vector, the gas burned before it failed).
+    ///   When every vector passes, the `gasUsed` entries sum to
+    ///   the {practiceScore} score. A gate failure runs no
+    ///   vectors: both arrays are empty and `failure` is the gate
+    ///   code. Otherwise `failure` is the first vector failure,
+    ///   or PRACTICE_OK.
+    function practiceBreakdown(uint256 challengeId, address solution)
+        external
+        view
+        returns (uint8 failure, uint8[] memory vectorFailures, uint256[] memory gasUsed)
+    {
+        Challenge storage c = _challenge(challengeId);
+        failure = _practiceGate(solution);
+        if (failure != PRACTICE_OK) {
+            return (failure, new uint8[](0), new uint256[](0));
+        }
+        uint256 vectors = c.inputs.length;
+        vectorFailures = new uint8[](vectors);
+        gasUsed = new uint256[](vectors);
+        failure = PRACTICE_OK;
+        for (uint256 i = 0; i < vectors; ++i) {
+            (uint8 status, uint256 used) =
+                _measureVector(solution, c.inputs[i], c.expectedReturnHashes[i], c.gasCapPerVector);
+            gasUsed[i] = used;
+            if (status != 0) {
+                vectorFailures[i] = PRACTICE_VECTOR_FAILED + status - 1;
+                if (failure == PRACTICE_OK) failure = vectorFailures[i];
+            }
+        }
+    }
+
     /// @dev The {submit} bytecode gate as a report: the first
     ///   `PRACTICE_*` gate code that applies, or PRACTICE_OK.
     ///   Order matches {submit}'s revert order exactly, so the
