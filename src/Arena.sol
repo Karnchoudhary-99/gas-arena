@@ -1161,12 +1161,32 @@ contract Arena {
         }
     }
 
-    /// @dev One measured `staticcall`. The returndata size is checked
-    ///   before copying so a solution returning megabytes cannot make
-    ///   the arena pay unbounded copy gas beyond the vector's cap.
+    /// @dev One measured `staticcall` against the public vectors,
+    ///   reverting with the specific failure. Submission scoring is
+    ///   all-or-nothing, so any vector failure kills the submission.
     function _runVector(Challenge storage c, address solution, uint256 vector) internal view returns (uint256 used) {
-        bytes memory callData = abi.encodeCall(ISolution.solve, (c.inputs[vector]));
-        uint256 gasCap = c.gasCapPerVector;
+        uint8 status;
+        (status, used) = _measureVector(solution, c.inputs[vector], c.expectedReturnHashes[vector], c.gasCapPerVector);
+        if (status == 3) revert ReturnTooLarge(vector);
+        if (status == 1) revert VectorFailed(vector);
+        if (status == 2) revert WrongAnswer(vector);
+    }
+
+    /// @dev The measured call itself, reporting instead of
+    ///   reverting: status 0 = correct, 1 = call failed (revert or
+    ///   out of gas under the cap), 2 = wrong answer, 3 = returndata
+    ///   over {MAX_RETURN_BYTES}. Hidden scoring needs the report
+    ///   form — a hidden failure disqualifies one player, it must
+    ///   not revert the scoring transaction. The returndata size
+    ///   is checked before copying so a solution returning
+    ///   megabytes cannot make the arena pay unbounded copy gas
+    ///   beyond the vector's cap.
+    function _measureVector(address solution, bytes memory input, bytes32 expectedReturnHash, uint256 gasCap)
+        internal
+        view
+        returns (uint8 status, uint256 used)
+    {
+        bytes memory callData = abi.encodeCall(ISolution.solve, (input));
         bool ok;
         bool tooLarge;
         bytes memory returnData;
@@ -1176,8 +1196,8 @@ contract Arena {
             let size := returndatasize()
             if gt(size, MAX_RETURN_BYTES) {
                 // Signal oversized returndata through a sentinel the
-                // caller turns into ReturnTooLarge; copying it first
-                // is exactly what this check exists to avoid.
+                // caller turns into a status; copying it first is
+                // exactly what this check exists to avoid.
                 returnData := 0
                 tooLarge := 1
             }
@@ -1189,9 +1209,10 @@ contract Arena {
             }
         }
         used = before - gasleft();
-        if (tooLarge) revert ReturnTooLarge(vector);
-        if (!ok) revert VectorFailed(vector);
-        if (keccak256(returnData) != c.expectedReturnHashes[vector]) revert WrongAnswer(vector);
+        if (tooLarge) return (3, used);
+        if (!ok) return (1, used);
+        if (keccak256(returnData) != expectedReturnHash) return (2, used);
+        return (0, used);
     }
 
     /// @notice Number of challenges ever created.
