@@ -11,3 +11,9 @@ jobs:
       - run: forge build
       - run: forge fmt --check
       - run: forge test
+      # Demos and the deploy script are documentation that must
+      # keep running: simulate all of them on every change.
+      - run: forge script script/Demo.s.sol
+      - run: forge script script/HiddenDemo.s.sol
+      - run: forge script script/ExamplesDemo.s.sol
+      - run: forge script script/Deploy.s.sol
