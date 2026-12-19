@@ -272,4 +272,52 @@ contract CancellationTest is Test {
         vm.expectRevert(abi.encodeWithSelector(Arena.ChallengeIsCancelled.selector, id));
         arena.attachToSeason(seasonId, id);
     }
+
+    function testCancelDetachesFromSeason() public {
+        vm.prank(creator);
+        uint256 seasonId = arena.createSeason("Season 1", block.timestamp + 7 days);
+        uint256 keep = _challenge(0, 0);
+        uint256 drop = _challenge(0, 0);
+        uint256 keep2 = _challenge(0, 0);
+        vm.startPrank(creator);
+        arena.attachToSeason(seasonId, keep);
+        arena.attachToSeason(seasonId, drop);
+        arena.attachToSeason(seasonId, keep2);
+        arena.cancelChallenge(drop);
+        vm.stopPrank();
+
+        (bool inSeason,) = arena.seasonOfChallenge(drop);
+        assertFalse(inSeason);
+        uint256[] memory ids = arena.getSeasonChallenges(seasonId, 0, 10);
+        assertEq(ids.length, 2);
+        // Swap-and-pop: the last attached challenge fills the gap.
+        assertEq(ids[0], keep);
+        assertEq(ids[1], keep2);
+        (,,, uint256 challenges,) = arena.getSeason(seasonId);
+        assertEq(challenges, 2);
+    }
+
+    function testSeasonChampionNotBlockedByCancelledChallenge() public {
+        vm.prank(creator);
+        uint256 seasonId = arena.createSeason("Season 1", block.timestamp + 7 days);
+        uint256 played = _challenge(0, 0);
+        uint256 dropped = _challenge(0, 0);
+        vm.startPrank(creator);
+        arena.attachToSeason(seasonId, played);
+        arena.attachToSeason(seasonId, dropped);
+        arena.cancelChallenge(dropped);
+        vm.stopPrank();
+
+        vm.prank(alice);
+        arena.submit(played, address(optimized));
+
+        // Past every deadline: the played challenge finalizes and
+        // the cancelled one must not hold the title undecided.
+        vm.warp(block.timestamp + 7 days + 1);
+        arena.finalize(played);
+        (address champion, uint256 points, bool decided) = arena.seasonChampion(seasonId);
+        assertTrue(decided);
+        assertEq(champion, alice);
+        assertEq(points, 25);
+    }
 }
