@@ -231,4 +231,96 @@ contract PracticeTest is Test {
         vm.expectRevert(abi.encodeWithSelector(Arena.UnknownChallenge.selector, 99));
         arena.practiceBreakdown(99, address(optimized));
     }
+
+    function testPreviewOnEmptyBoardLeads() public view {
+        Arena.SubmissionPreview memory preview = arena.previewSubmission(challengeId, alice, address(optimized));
+        assertTrue(preview.passes);
+        assertTrue(preview.submittable);
+        assertEq(preview.entryFeeDue, 0);
+        assertEq(preview.wouldRank, 1);
+        assertEq(preview.gapToLeader, 0);
+        assertTrue(preview.wouldLead);
+        assertTrue(preview.personalBest);
+    }
+
+    function testPreviewBehindLeaderShowsGap() public {
+        vm.prank(alice);
+        uint256 aliceScore = arena.submit(challengeId, address(optimized));
+        Arena.SubmissionPreview memory preview = arena.previewSubmission(challengeId, bob, address(naive));
+        assertTrue(preview.passes);
+        assertEq(preview.wouldRank, 2);
+        assertEq(preview.gapToLeader, preview.score - aliceScore);
+        assertFalse(preview.wouldLead);
+        assertTrue(preview.personalBest);
+        // Submitting lands exactly where the preview said.
+        vm.prank(bob);
+        arena.submit(challengeId, address(naive));
+        (uint256 rank,, uint256 gap) = arena.rankOf(challengeId, bob);
+        assertEq(rank, preview.wouldRank);
+        assertEq(gap, preview.gapToLeader);
+    }
+
+    function testPreviewTieDoesNotPromiseLead() public {
+        vm.prank(alice);
+        arena.submit(challengeId, address(optimized));
+        // Same code, same score: alice reached it first.
+        Arena.SubmissionPreview memory preview = arena.previewSubmission(challengeId, bob, address(optimized));
+        assertEq(preview.wouldRank, 2);
+        assertEq(preview.gapToLeader, 0);
+        assertFalse(preview.wouldLead);
+        vm.prank(bob);
+        arena.submit(challengeId, address(optimized));
+        (uint256 rank,,) = arena.rankOf(challengeId, bob);
+        assertEq(rank, 2);
+    }
+
+    function testPreviewNonImprovingKeepsCurrentRank() public {
+        vm.prank(alice);
+        arena.submit(challengeId, address(optimized));
+        Arena.SubmissionPreview memory preview = arena.previewSubmission(challengeId, alice, address(naive));
+        assertTrue(preview.passes);
+        assertFalse(preview.personalBest);
+        assertEq(preview.wouldRank, 1);
+        assertEq(preview.gapToLeader, 0);
+        assertTrue(preview.wouldLead);
+        assertEq(preview.entryFeeDue, 0);
+    }
+
+    function testPreviewFailureAndEntryFee() public {
+        bytes[] memory inputs = new bytes[](1);
+        inputs[0] = bytes("x");
+        bytes32[] memory expected = new bytes32[](1);
+        expected[0] = arena.expectedHash(abi.encode(uint256(6)));
+        uint16[] memory shares = new uint16[](0);
+        uint256 paidId = arena.createChallenge{value: 1 ether}(
+            "Paid", inputs, expected, 200_000, block.timestamp + 1 days, 0.1 ether, shares
+        );
+        SecondVectorWrong wrong = new SecondVectorWrong();
+        // Wrong returns 6, which passes this one-vector challenge;
+        // use a reverting solution for the failure preview.
+        PracticeReverting reverting = new PracticeReverting();
+        Arena.SubmissionPreview memory preview = arena.previewSubmission(paidId, alice, address(reverting));
+        assertFalse(preview.passes);
+        assertEq(preview.failure, arena.PRACTICE_VECTOR_FAILED());
+        assertTrue(preview.submittable);
+        assertEq(preview.entryFeeDue, 0.1 ether);
+        assertEq(preview.wouldRank, 0);
+        assertFalse(preview.wouldLead);
+        // A passing preview on the paid challenge still shows the
+        // fee a first submission would owe.
+        preview = arena.previewSubmission(paidId, alice, address(wrong));
+        assertTrue(preview.passes);
+        assertEq(preview.entryFeeDue, 0.1 ether);
+        assertEq(preview.wouldRank, 1);
+    }
+
+    function testPreviewClosedChallengeNotSubmittable() public {
+        vm.warp(block.timestamp + 2 days);
+        Arena.SubmissionPreview memory preview = arena.previewSubmission(challengeId, alice, address(optimized));
+        assertTrue(preview.passes);
+        assertFalse(preview.submittable);
+        assertEq(preview.wouldRank, 0);
+        assertEq(preview.entryFeeDue, 0);
+        assertFalse(preview.wouldLead);
+    }
 }
