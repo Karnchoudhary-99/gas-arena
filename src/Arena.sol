@@ -48,6 +48,17 @@ contract Arena {
     ///   unbounded code would make the anti-cheat bytecode scan in
     ///   {submit} unbounded too — the cap keeps both honest.
     uint256 public constant MAX_SOLUTION_BYTES = 24_576;
+    /// @notice Longest reveal window a hidden round may set after
+    ///   the submission deadline. Bounds how long prizes and season
+    ///   settlement can wait on a creator's reveal.
+    uint256 public constant MAX_REVEAL_WINDOW = 30 days;
+    /// @notice {HiddenDisqualified} reason: the best solution's code
+    ///   changed after it scored on the public vectors.
+    uint8 public constant DQ_CODE_CHANGED = 1;
+    /// @notice {HiddenDisqualified} reason: the best solution failed
+    ///   a hidden vector (wrong answer, revert, gas cap, oversized
+    ///   return — the failing vector index is in the event).
+    uint8 public constant DQ_VECTOR_FAILED = 2;
 
     struct Challenge {
         address creator;
@@ -89,6 +100,33 @@ contract Arena {
         ///   flag is what separates "season 0" from "no season").
         uint256 seasonId;
         bool inSeason;
+        /// @notice Commitment to the hidden vectors, or zero when
+        ///   the challenge has no hidden round. Set by
+        ///   {enableHiddenRound} before any submission, so the
+        ///   hidden vectors are fixed before anyone's solution is
+        ///   known — the creator cannot tailor them to the field.
+        bytes32 hiddenCommitment;
+        /// @notice Last moment the hidden vectors may be revealed:
+        ///   after `deadline` (revealing earlier would leak them
+        ///   while submissions are open) and at most
+        ///   {MAX_REVEAL_WINDOW} past it.
+        uint256 revealDeadline;
+        /// @notice Creator bond for revealing on time, held apart
+        ///   from the prize pool. Returned to the creator when the
+        ///   round settles; split among the players if the reveal
+        ///   never comes and the challenge voids.
+        uint256 hiddenBond;
+        bool hiddenRevealed;
+        /// @notice True when finalization voided the challenge
+        ///   because the hidden vectors were never revealed.
+        bool hiddenVoided;
+        /// @dev Hidden vectors, stored only at reveal time so the
+        ///   whole round is auditable from chain state afterwards.
+        bytes[] hiddenInputs;
+        bytes32[] hiddenExpectedReturnHashes;
+        /// @notice Players whose best solution has been re-scored
+        ///   (or disqualified) on the hidden vectors.
+        uint256 hiddenScoredCount;
     }
 
     /// @notice A season: a creator's series of challenges whose
@@ -134,6 +172,36 @@ contract Arena {
     /// @notice Best (lowest) score per challenge per player; 0 = none.
     mapping(uint256 challengeId => mapping(address player => uint256 score)) public bestOf;
 
+    /// @notice The solution contract that set each player's best
+    ///   public score. The hidden round re-scores exactly this
+    ///   contract — a player cannot swap in a different solution
+    ///   once the hidden vectors are known.
+    mapping(uint256 challengeId => mapping(address player => address solution)) public bestSolutionOf;
+
+    /// @notice Codehash of {bestSolutionOf} when it scored. If the
+    ///   code at that address differs at hidden-scoring time, the
+    ///   player is disqualified instead of re-scored.
+    mapping(uint256 challengeId => mapping(address player => bytes32 codeHash)) public bestCodeHashOf;
+
+    /// @notice Gas each player's best solution burned on the hidden
+    ///   vectors; 0 until scored (and for disqualified players).
+    mapping(uint256 challengeId => mapping(address player => uint256 score)) public hiddenScoreOf;
+
+    /// @notice Public best + hidden score once hidden scoring has
+    ///   run for a player; 0 until then and for disqualified
+    ///   players. Final ranking, prizes and season points all read
+    ///   this once a hidden round completes.
+    mapping(uint256 challengeId => mapping(address player => uint256 score)) public finalScoreOf;
+
+    /// @notice True once a player's hidden scoring has run, whether
+    ///   they qualified or were disqualified.
+    mapping(uint256 challengeId => mapping(address player => bool scored)) public hiddenScoredOf;
+
+    /// @notice True when hidden scoring disqualified a player
+    ///   (code changed, or a hidden vector failed). Their public
+    ///   history stands; they take no final rank, prize or points.
+    mapping(uint256 challengeId => mapping(address player => bool disqualified)) public disqualifiedOf;
+
     /// @dev Submission number (1-based) at which each player's current
     ///   best was set. Leaderboard ties break toward whoever reached
     ///   the score first, matching the leader rule in {submit}.
@@ -172,6 +240,11 @@ contract Arena {
     event SeasonPointsAwarded(
         uint256 indexed seasonId, uint256 indexed challengeId, address indexed player, uint256 rank, uint256 points
     );
+    event HiddenRoundEnabled(uint256 indexed challengeId, bytes32 commitment, uint256 revealDeadline, uint256 bond);
+    event HiddenVectorsRevealed(uint256 indexed challengeId, uint256 vectors);
+    event HiddenScored(uint256 indexed challengeId, address indexed player, uint256 hiddenScore, uint256 finalScore);
+    event HiddenDisqualified(uint256 indexed challengeId, address indexed player, uint8 reason, uint256 vector);
+    event HiddenRoundVoided(uint256 indexed challengeId, uint256 bond, uint256 players);
     event SubmissionScored(
         uint256 indexed challengeId,
         address indexed player,
@@ -218,6 +291,19 @@ contract Arena {
     error ChallengeAlreadyInSeason(uint256 challengeId);
     error ChallengeHasSubmissions(uint256 challengeId);
     error DeadlineAfterSeasonEnd(uint256 challengeId);
+    error HiddenAlreadyEnabled(uint256 challengeId);
+    error HiddenCommitmentEmpty();
+    error HiddenBondRequired();
+    error RevealDeadlineInvalid(uint256 challengeId);
+    error HiddenNotEnabled(uint256 challengeId);
+    error HiddenAlreadyRevealed(uint256 challengeId);
+    error RevealTooEarly(uint256 challengeId);
+    error RevealWindowClosed(uint256 challengeId);
+    error CommitmentMismatch(uint256 challengeId);
+    error HiddenNotRevealed(uint256 challengeId);
+    error HiddenScoringIncomplete(uint256 challengeId, uint256 scored, uint256 players);
+    error PlayerNotScored(uint256 challengeId, address player);
+    error AlreadyHiddenScored(uint256 challengeId, address player);
 
     /// @notice True when `solution` is an EIP-1167 minimal proxy:
     ///   45 bytes of forwarding code around a 20-byte implementation
@@ -483,6 +569,8 @@ contract Arena {
         if (personalBest) {
             bestOf[challengeId][msg.sender] = score;
             _bestSeq[challengeId][msg.sender] = c.submissions;
+            bestSolutionOf[challengeId][msg.sender] = solution;
+            bestCodeHashOf[challengeId][msg.sender] = solution.codehash;
         }
         bool newLeader = c.leader == address(0) || score < c.bestScore;
         if (newLeader) {
@@ -504,6 +592,229 @@ contract Arena {
             );
 
         emit SubmissionScored(challengeId, msg.sender, solution, solution.codehash, score, personalBest, newLeader);
+    }
+
+    /// @notice The commitment a creator registers for hidden
+    ///   vectors: a hash of the inputs, expected return hashes and
+    ///   a secret salt. The salt must be a full-entropy random
+    ///   bytes32 kept secret until reveal — with a guessable salt
+    ///   (or none) anyone could brute-force likely hidden inputs
+    ///   against the commitment and overfit to them anyway.
+    function hiddenCommitmentFor(bytes[] memory inputs, bytes32[] memory expectedReturnHashes, bytes32 salt)
+        public
+        pure
+        returns (bytes32)
+    {
+        return keccak256(abi.encode(inputs, expectedReturnHashes, salt));
+    }
+
+    /// @notice Add a hidden-vector round to your challenge: commit
+    ///   to extra test vectors now, reveal them after the
+    ///   submission deadline, and every player's best solution is
+    ///   re-scored on them before prizes settle. A solution that
+    ///   hardcoded the public vectors fails here, however cheap it
+    ///   looked. `msg.value` is a reveal bond: returned to you when
+    ///   the round settles, split among the players if you never
+    ///   reveal and the challenge voids.
+    /// @dev Creator only, once, and only before anyone has scored —
+    ///   players must know the full rules before they enter, and
+    ///   the commitment must predate every solution it will judge.
+    ///   The reveal deadline sits after the submission deadline
+    ///   (revealing earlier would leak the vectors while entries
+    ///   are open), at most {MAX_REVEAL_WINDOW} past it, and inside
+    ///   the season window when the challenge belongs to a season.
+    /// @param commitment `hiddenCommitmentFor(hiddenInputs,
+    ///   hiddenExpectedHashes, salt)` with a secret random salt.
+    /// @param revealDeadline Last moment {revealHiddenVectors} may
+    ///   be called.
+    function enableHiddenRound(uint256 challengeId, bytes32 commitment, uint256 revealDeadline) external payable {
+        Challenge storage c = _challenge(challengeId);
+        if (msg.sender != c.creator) revert NotChallengeCreator(challengeId);
+        if (c.hiddenCommitment != bytes32(0)) revert HiddenAlreadyEnabled(challengeId);
+        if (commitment == bytes32(0)) revert HiddenCommitmentEmpty();
+        if (msg.value == 0) revert HiddenBondRequired();
+        if (c.submissions > 0) revert ChallengeHasSubmissions(challengeId);
+        if (block.timestamp > c.deadline) revert ChallengeClosed(challengeId);
+        if (revealDeadline <= c.deadline || revealDeadline > c.deadline + MAX_REVEAL_WINDOW) {
+            revert RevealDeadlineInvalid(challengeId);
+        }
+        if (c.inSeason && revealDeadline > _seasons[c.seasonId].endsAt) {
+            revert RevealDeadlineInvalid(challengeId);
+        }
+        c.hiddenCommitment = commitment;
+        c.revealDeadline = revealDeadline;
+        c.hiddenBond = msg.value;
+        emit HiddenRoundEnabled(challengeId, commitment, revealDeadline, msg.value);
+    }
+
+    /// @notice Hidden-round state in one call: whether a round is
+    ///   enabled, its commitment, reveal deadline and bond, whether
+    ///   it has been revealed or voided, how many hidden vectors
+    ///   were revealed, and how many of the challenge's players
+    ///   have been hidden-scored so far.
+    function hiddenStatus(uint256 challengeId)
+        external
+        view
+        returns (
+            bool enabled,
+            bytes32 commitment,
+            uint256 revealDeadline,
+            uint256 bond,
+            bool revealed,
+            bool voided,
+            uint256 hiddenVectors,
+            uint256 scoredPlayers,
+            uint256 totalPlayers
+        )
+    {
+        Challenge storage c = _challenge(challengeId);
+        return (
+            c.hiddenCommitment != bytes32(0),
+            c.hiddenCommitment,
+            c.revealDeadline,
+            c.hiddenBond,
+            c.hiddenRevealed,
+            c.hiddenVoided,
+            c.hiddenInputs.length,
+            c.hiddenScoredCount,
+            c.players.length
+        );
+    }
+
+    /// @notice Reveal the hidden vectors after the submission
+    ///   deadline. Anyone who knows the vectors and salt may call
+    ///   this — the commitment is what binds them, not the caller —
+    ///   so a creator can hand the reveal to a backup instead of
+    ///   being a single point of failure. Revealed vectors are
+    ///   stored on-chain, making the round auditable afterwards.
+    /// @dev Only inside the reveal window: after `deadline`
+    ///   (earlier would leak the vectors while submissions are
+    ///   open and let late entrants overfit) and no later than
+    ///   `revealDeadline` (later, the challenge voids instead —
+    ///   see {finalize}). Vector count and input sizes obey the
+    ///   same bounds as public vectors, so hidden scoring costs
+    ///   what public scoring cost.
+    function revealHiddenVectors(
+        uint256 challengeId,
+        bytes[] calldata inputs,
+        bytes32[] calldata expectedReturnHashes,
+        bytes32 salt
+    ) external {
+        Challenge storage c = _challenge(challengeId);
+        if (c.hiddenCommitment == bytes32(0)) revert HiddenNotEnabled(challengeId);
+        if (c.hiddenRevealed) revert HiddenAlreadyRevealed(challengeId);
+        if (block.timestamp <= c.deadline) revert RevealTooEarly(challengeId);
+        if (block.timestamp > c.revealDeadline) revert RevealWindowClosed(challengeId);
+        if (inputs.length == 0) revert NoVectors();
+        if (inputs.length > MAX_VECTORS) revert TooManyVectors();
+        if (inputs.length != expectedReturnHashes.length) revert VectorLengthMismatch();
+        for (uint256 i = 0; i < inputs.length; ++i) {
+            if (inputs[i].length > MAX_INPUT_BYTES) revert InputTooLarge(i);
+        }
+        if (hiddenCommitmentFor(inputs, expectedReturnHashes, salt) != c.hiddenCommitment) {
+            revert CommitmentMismatch(challengeId);
+        }
+        for (uint256 i = 0; i < inputs.length; ++i) {
+            c.hiddenInputs.push(inputs[i]);
+            c.hiddenExpectedReturnHashes.push(expectedReturnHashes[i]);
+        }
+        c.hiddenRevealed = true;
+        emit HiddenVectorsRevealed(challengeId, inputs.length);
+    }
+
+    /// @notice One revealed hidden vector, for auditing the round
+    ///   after reveal. Reverts before reveal — there is nothing
+    ///   stored to read, by design.
+    function getHiddenVector(uint256 challengeId, uint256 vector)
+        external
+        view
+        returns (bytes memory input, bytes32 expectedReturnHash)
+    {
+        Challenge storage c = _challenge(challengeId);
+        if (!c.hiddenRevealed) revert HiddenNotRevealed(challengeId);
+        return (c.hiddenInputs[vector], c.hiddenExpectedReturnHashes[vector]);
+    }
+
+    /// @notice Re-score one player's best solution on the revealed
+    ///   hidden vectors. Anyone may call this — scoring is
+    ///   permissionless so settlement can never be held hostage by
+    ///   an absent creator or player. The exact contract that set
+    ///   the player's public best is re-run under the same
+    ///   per-vector gas cap; passing every hidden vector sets
+    ///   `finalScore = public best + hidden gas`, failing any one
+    ///   (or having changed code since scoring) disqualifies the
+    ///   player from the final ranking, prizes and season points.
+    /// @return qualified True when the player passed and now holds
+    ///   a final score; false when disqualified.
+    function scoreHidden(uint256 challengeId, address player) external returns (bool qualified) {
+        Challenge storage c = _challenge(challengeId);
+        if (!c.hiddenRevealed) revert HiddenNotRevealed(challengeId);
+        if (bestOf[challengeId][player] == 0) revert PlayerNotScored(challengeId, player);
+        if (hiddenScoredOf[challengeId][player]) revert AlreadyHiddenScored(challengeId, player);
+        return _scoreHidden(challengeId, c, player);
+    }
+
+    /// @notice Hidden-score a page of the player registry in one
+    ///   call, skipping players already scored. Returns how many
+    ///   players this call scored, so a keeper can page with
+    ///   `offset`/`limit` (clamped like every list view) until it
+    ///   returns 0 — each player's scoring is bounded by the
+    ///   hidden vector count and gas cap, never by the field size.
+    function scoreHiddenBatch(uint256 challengeId, uint256 offset, uint256 limit) external returns (uint256 scored) {
+        Challenge storage c = _challenge(challengeId);
+        if (!c.hiddenRevealed) revert HiddenNotRevealed(challengeId);
+        uint256 count = _pageSize(c.players.length, offset, limit);
+        for (uint256 i = 0; i < count; ++i) {
+            address player = c.players[offset + i];
+            if (hiddenScoredOf[challengeId][player]) continue;
+            _scoreHidden(challengeId, c, player);
+            ++scored;
+        }
+    }
+
+    /// @dev The hidden re-score itself. Code identity is checked
+    ///   first: the pinned codehash must still be the code at the
+    ///   best solution's address, or the player is disqualified
+    ///   without running a vector — re-scoring different code than
+    ///   the code that earned the public score would prove
+    ///   nothing. Exactly-once is enforced by the callers'
+    ///   `hiddenScoredOf` check / skip, and the flag is set before
+    ///   any external call here as well.
+    function _scoreHidden(uint256 challengeId, Challenge storage c, address player) internal returns (bool) {
+        hiddenScoredOf[challengeId][player] = true;
+        c.hiddenScoredCount += 1;
+        address solution = bestSolutionOf[challengeId][player];
+        if (solution.codehash != bestCodeHashOf[challengeId][player]) {
+            disqualifiedOf[challengeId][player] = true;
+            emit HiddenDisqualified(challengeId, player, DQ_CODE_CHANGED, 0);
+            return false;
+        }
+        uint256 hiddenScore = 0;
+        for (uint256 i = 0; i < c.hiddenInputs.length; ++i) {
+            (uint8 status, uint256 used) =
+                _measureVector(solution, c.hiddenInputs[i], c.hiddenExpectedReturnHashes[i], c.gasCapPerVector);
+            if (status != 0) {
+                disqualifiedOf[challengeId][player] = true;
+                emit HiddenDisqualified(challengeId, player, DQ_VECTOR_FAILED, i);
+                return false;
+            }
+            hiddenScore += used;
+        }
+        hiddenScoreOf[challengeId][player] = hiddenScore;
+        uint256 finalScore = bestOf[challengeId][player] + hiddenScore;
+        finalScoreOf[challengeId][player] = finalScore;
+        emit HiddenScored(challengeId, player, hiddenScore, finalScore);
+        return true;
+    }
+
+    /// @dev True when a hidden round has fully settled the field:
+    ///   revealed, and every player hidden-scored. Only then do
+    ///   the leaderboard, {rankOf} and {finalize} switch from
+    ///   public scores to final scores — the board flips once,
+    ///   atomically, instead of mixing public and final scores
+    ///   while scoring is still in progress.
+    function _hiddenComplete(Challenge storage c) internal view returns (bool) {
+        return c.hiddenRevealed && c.hiddenScoredCount == c.players.length;
     }
 
     /// @notice Sponsor top-up: anyone may add to a challenge's prize
@@ -550,7 +861,10 @@ contract Arena {
     ///   once, pays the leaderboard order the board already shows,
     ///   and never pushes ETH — winners pull with {claimPrize}, so
     ///   a winner whose address rejects transfers cannot block
-    ///   anyone else's prize.
+    ///   anyone else's prize. A hidden-round challenge finalizes
+    ///   only after reveal and complete hidden scoring (paying the
+    ///   final board, bond back to the creator), or voids with
+    ///   refunds if the reveal deadline passes unrevealed.
     /// @dev If fewer players scored than there are paid ranks, the
     ///   filled ranks' shares renormalize proportionally (two
     ///   players under a 50/30/20 split take 62.5/37.5), so the
@@ -569,7 +883,22 @@ contract Arena {
         Challenge storage c = _challenge(challengeId);
         if (block.timestamp <= c.deadline) revert ChallengeNotEnded(challengeId);
         if (c.finalized) revert AlreadyFinalized(challengeId);
+        if (c.hiddenCommitment != bytes32(0) && !c.hiddenRevealed) {
+            // The hidden round is part of the rules players entered
+            // under: before the reveal deadline finalization waits,
+            // after it the challenge voids rather than crowning a
+            // public-only winner the creator chose by withholding.
+            if (block.timestamp <= c.revealDeadline) revert HiddenNotRevealed(challengeId);
+            _voidHiddenRound(challengeId, c);
+            return;
+        }
+        if (c.hiddenRevealed && c.hiddenScoredCount != c.players.length) {
+            revert HiddenScoringIncomplete(challengeId, c.hiddenScoredCount, c.players.length);
+        }
         c.finalized = true;
+        // Reveal happened and the field is settled: the creator's
+        // bond comes back as a claimable balance, win or lose.
+        if (c.hiddenBond > 0) claimableOf[challengeId][c.creator] += c.hiddenBond;
 
         uint256 pool = c.prizePool;
         (address[] memory ranked,) = _ranked(challengeId, c);
@@ -596,6 +925,36 @@ contract Arena {
         if (assigned < pool) claimableOf[challengeId][ranked[0]] += pool - assigned;
         if (c.inSeason) _awardSeasonPoints(c.seasonId, challengeId, ranked);
         emit ChallengeFinalized(challengeId, pool, paidRanks);
+    }
+
+    /// @dev Void a challenge whose hidden vectors were never
+    ///   revealed: no winner, no season points. Entry fees go back
+    ///   to the players who paid them, the creator's reveal bond
+    ///   splits equally among the players (dust to the first), and
+    ///   the rest of the pool — seed and sponsor money — returns
+    ///   to the creator, the same sponsor risk as a challenge
+    ///   nobody entered. With no players, pool and bond both
+    ///   return to the creator. Everything lands as claimable
+    ///   balances; nobody is pushed ETH.
+    function _voidHiddenRound(uint256 challengeId, Challenge storage c) internal {
+        c.finalized = true;
+        c.hiddenVoided = true;
+        uint256 pool = c.prizePool;
+        uint256 bond = c.hiddenBond;
+        uint256 players = c.players.length;
+        if (players == 0) {
+            if (pool + bond > 0) claimableOf[challengeId][c.creator] += pool + bond;
+        } else {
+            uint256 bondShare = bond / players;
+            for (uint256 i = 0; i < players; ++i) {
+                claimableOf[challengeId][c.players[i]] += c.entryFee + bondShare;
+            }
+            claimableOf[challengeId][c.players[0]] += bond - bondShare * players;
+            uint256 creatorShare = pool - c.entryFee * players;
+            if (creatorShare > 0) claimableOf[challengeId][c.creator] += creatorShare;
+        }
+        emit HiddenRoundVoided(challengeId, bond, players);
+        emit ChallengeFinalized(challengeId, pool, 0);
     }
 
     /// @dev Award championship points for a finalized season
@@ -692,7 +1051,10 @@ contract Arena {
         if (block.timestamp > s.endsAt) revert SeasonEnded(seasonId);
         if (c.inSeason) revert ChallengeAlreadyInSeason(challengeId);
         if (c.submissions > 0) revert ChallengeHasSubmissions(challengeId);
-        if (c.deadline > s.endsAt) revert DeadlineAfterSeasonEnd(challengeId);
+        // A hidden round settles at its reveal deadline, not the
+        // submission deadline, so that is what must fit the season.
+        uint256 settlesBy = c.hiddenCommitment != bytes32(0) ? c.revealDeadline : c.deadline;
+        if (settlesBy > s.endsAt) revert DeadlineAfterSeasonEnd(challengeId);
         if (s.challengeIds.length >= MAX_SEASON_CHALLENGES) revert SeasonFull(seasonId);
 
         c.inSeason = true;
@@ -932,12 +1294,32 @@ contract Arena {
         }
     }
 
-    /// @dev One measured `staticcall`. The returndata size is checked
-    ///   before copying so a solution returning megabytes cannot make
-    ///   the arena pay unbounded copy gas beyond the vector's cap.
+    /// @dev One measured `staticcall` against the public vectors,
+    ///   reverting with the specific failure. Submission scoring is
+    ///   all-or-nothing, so any vector failure kills the submission.
     function _runVector(Challenge storage c, address solution, uint256 vector) internal view returns (uint256 used) {
-        bytes memory callData = abi.encodeCall(ISolution.solve, (c.inputs[vector]));
-        uint256 gasCap = c.gasCapPerVector;
+        uint8 status;
+        (status, used) = _measureVector(solution, c.inputs[vector], c.expectedReturnHashes[vector], c.gasCapPerVector);
+        if (status == 3) revert ReturnTooLarge(vector);
+        if (status == 1) revert VectorFailed(vector);
+        if (status == 2) revert WrongAnswer(vector);
+    }
+
+    /// @dev The measured call itself, reporting instead of
+    ///   reverting: status 0 = correct, 1 = call failed (revert or
+    ///   out of gas under the cap), 2 = wrong answer, 3 = returndata
+    ///   over {MAX_RETURN_BYTES}. Hidden scoring needs the report
+    ///   form — a hidden failure disqualifies one player, it must
+    ///   not revert the scoring transaction. The returndata size
+    ///   is checked before copying so a solution returning
+    ///   megabytes cannot make the arena pay unbounded copy gas
+    ///   beyond the vector's cap.
+    function _measureVector(address solution, bytes memory input, bytes32 expectedReturnHash, uint256 gasCap)
+        internal
+        view
+        returns (uint8 status, uint256 used)
+    {
+        bytes memory callData = abi.encodeCall(ISolution.solve, (input));
         bool ok;
         bool tooLarge;
         bytes memory returnData;
@@ -947,8 +1329,8 @@ contract Arena {
             let size := returndatasize()
             if gt(size, MAX_RETURN_BYTES) {
                 // Signal oversized returndata through a sentinel the
-                // caller turns into ReturnTooLarge; copying it first
-                // is exactly what this check exists to avoid.
+                // caller turns into a status; copying it first is
+                // exactly what this check exists to avoid.
                 returnData := 0
                 tooLarge := 1
             }
@@ -960,9 +1342,10 @@ contract Arena {
             }
         }
         used = before - gasleft();
-        if (tooLarge) revert ReturnTooLarge(vector);
-        if (!ok) revert VectorFailed(vector);
-        if (keccak256(returnData) != c.expectedReturnHashes[vector]) revert WrongAnswer(vector);
+        if (tooLarge) return (3, used);
+        if (!ok) return (1, used);
+        if (keccak256(returnData) != expectedReturnHash) return (2, used);
+        return (0, used);
     }
 
     /// @notice Number of challenges ever created.
@@ -1052,8 +1435,11 @@ contract Arena {
     }
 
     /// @notice The leaderboard: players ranked by best score, lowest
-    ///   first, ties broken by who set their best earliest. Paged
-    ///   like {getPlayers}; `offset` 0 with a small limit is top-N.
+    ///   first, ties broken by who set their best earliest. Once a
+    ///   hidden round completes, the board shows final scores
+    ///   (public + hidden) and disqualified players drop off it
+    ///   entirely. Paged like {getPlayers}; `offset` 0 with a
+    ///   small limit is top-N.
     /// @dev Sorting happens in memory inside this view, so `submit`
     ///   stays O(1) and the sort cost falls on whoever reads the
     ///   board (free via eth_call). Insertion sort is O(n^2) in the
@@ -1065,37 +1451,48 @@ contract Arena {
         returns (address[] memory players, uint256[] memory scores)
     {
         Challenge storage c = _challenge(challengeId);
-        uint256 total = c.players.length;
-        uint256 count = _pageSize(total, offset, limit);
+        (address[] memory ranked, uint256[] memory rankedScores) = _ranked(challengeId, c);
+        uint256 count = _pageSize(ranked.length, offset, limit);
         players = new address[](count);
         scores = new uint256[](count);
         if (count == 0) return (players, scores);
 
-        (address[] memory ranked, uint256[] memory rankedScores) = _ranked(challengeId, c);
         for (uint256 i = 0; i < count; ++i) {
             players[i] = ranked[offset + i];
             scores[i] = rankedScores[offset + i];
         }
     }
 
-    /// @dev Every player in leaderboard order with their best score.
-    ///   Shared by {leaderboard} (a view) and prize finalization,
-    ///   which must pay exactly the order the board shows — one
-    ///   implementation, so the two can never disagree.
+    /// @dev Every player in leaderboard order with their score:
+    ///   public best normally, final score (qualified players
+    ///   only) once a hidden round completes. Shared by
+    ///   {leaderboard} (a view) and prize finalization, which must
+    ///   pay exactly the order the board shows — one
+    ///   implementation, so the two can never disagree. Ties break
+    ///   toward whoever set their public best earliest in both
+    ///   modes.
     function _ranked(uint256 challengeId, Challenge storage c)
         internal
         view
         returns (address[] memory ranked, uint256[] memory rankedScores)
     {
-        uint256 total = c.players.length;
+        bool finalBoard = _hiddenComplete(c);
+        uint256 total = 0;
+        for (uint256 i = 0; i < c.players.length; ++i) {
+            if (finalBoard && disqualifiedOf[challengeId][c.players[i]]) continue;
+            ++total;
+        }
         ranked = new address[](total);
         rankedScores = new uint256[](total);
         uint256[] memory rankedSeqs = new uint256[](total);
-        for (uint256 i = 0; i < total; ++i) {
+        uint256 filled = 0;
+        for (uint256 i = 0; i < c.players.length; ++i) {
             address player = c.players[i];
-            ranked[i] = player;
-            rankedScores[i] = bestOf[challengeId][player];
-            rankedSeqs[i] = _bestSeq[challengeId][player];
+            if (finalBoard && disqualifiedOf[challengeId][player]) continue;
+            ranked[filled] = player;
+            rankedScores[filled] = finalBoard ? finalScoreOf[challengeId][player] : bestOf[challengeId][player];
+            rankedSeqs[filled] = _bestSeq[challengeId][player];
+            ++filled;
         }
         for (uint256 i = 1; i < total; ++i) {
             address player = ranked[i];
@@ -1115,9 +1512,11 @@ contract Arena {
     }
 
     /// @notice One player's standing without reading the whole board:
-    ///   1-based rank in leaderboard order, their best score, and how
+    ///   1-based rank in leaderboard order, their score, and how
     ///   much gas they must shave to match the leader (0 for the
-    ///   leader). A player who has never scored gets rank 0, score 0.
+    ///   leader). A player who has never scored gets rank 0, score
+    ///   0 — and so does a player disqualified by a completed
+    ///   hidden round, whose standing then reads final scores.
     /// @dev Counts how many players rank strictly before this one —
     ///   O(players) in a view, no sort needed for a single standing.
     function rankOf(uint256 challengeId, address player)
@@ -1126,18 +1525,23 @@ contract Arena {
         returns (uint256 rank, uint256 score, uint256 gapToLeader)
     {
         Challenge storage c = _challenge(challengeId);
-        score = bestOf[challengeId][player];
+        bool finalBoard = _hiddenComplete(c);
+        score = finalBoard ? finalScoreOf[challengeId][player] : bestOf[challengeId][player];
         if (score == 0) return (0, 0, 0);
         uint256 seq = _bestSeq[challengeId][player];
+        uint256 leaderScore = score;
         rank = 1;
         for (uint256 i = 0; i < c.players.length; ++i) {
             address other = c.players[i];
             if (other == player) continue;
-            if (_ranksBefore(bestOf[challengeId][other], _bestSeq[challengeId][other], score, seq)) {
+            if (finalBoard && disqualifiedOf[challengeId][other]) continue;
+            uint256 otherScore = finalBoard ? finalScoreOf[challengeId][other] : bestOf[challengeId][other];
+            if (otherScore < leaderScore) leaderScore = otherScore;
+            if (_ranksBefore(otherScore, _bestSeq[challengeId][other], score, seq)) {
                 ++rank;
             }
         }
-        gapToLeader = score - c.bestScore;
+        gapToLeader = score - leaderScore;
     }
 
     /// @dev Strict ranking order: lower score first, earlier best

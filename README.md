@@ -35,8 +35,11 @@ state itself, so nobody has to trust a scoreboard server.
       proxy rejection, DELEGATECALL/CALLCODE opcode scan,
       codehash pinned in history with `verifySubmissionCode`,
       gas-cap ceiling at creation
-- [ ] Hidden-vector commit/reveal rounds (fresh-deployment proof
-      is impossible on-chain; codehash pinning substitutes)
+- [x] Hidden-vector commit/reveal rounds: creator commits to
+      extra vectors (with a reveal bond) before anyone enters,
+      reveals after the deadline, every best solution is
+      re-scored permissionlessly — overfitters are disqualified,
+      a withheld reveal voids the challenge with refunds
 - [ ] Deploy + demo script (local anvil walkthrough)
 - [ ] Self-review checklist + public flip
 
@@ -107,10 +110,28 @@ gate in one call. See [docs/anti-cheat.md](docs/anti-cheat.md) for
 the full spec and its honest limits (CALL to precompiles stays
 legal, public vectors can be overfit until hidden rounds land).
 
+## Hidden vectors
+
+Public vectors can be overfit — a solution that recognises the
+known inputs and returns canned answers tops the board for almost
+no gas. A creator can add a hidden round with
+`enableHiddenRound`: a commitment to extra vectors plus a reveal
+bond, posted before anyone enters. After the deadline the vectors
+are revealed and every player's pinned best solution is re-scored
+on them (anyone may run the scoring); failing a hidden vector —
+or having changed code since scoring — disqualifies the player,
+and the final board ranks by public + hidden gas. If the reveal
+never comes, the challenge voids: entry fees refund, the bond
+splits among the players. See
+[docs/hidden-vectors.md](docs/hidden-vectors.md) for the full
+spec, and `script/HiddenDemo.s.sol` for the overfitter getting
+caught live.
+
 ## Try it
 
 ```bash
 forge test                  # unit + fuzz tests
 forge build                 # compile
 forge script script/Demo.s.sol   # naive vs optimized, prizes + season settled, proxy rejected
+forge script script/HiddenDemo.s.sol  # overfitter leads publicly, hidden round disqualifies it
 ```

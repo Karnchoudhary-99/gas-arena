@@ -75,15 +75,18 @@ impossible while the challenge still collected sponsor top-ups.
   a call cannot be determined statically. A solution could in
   principle read precomputed answers from a mutable oracle
   contract. The mitigations are transparency (the bytecode is
-  pinned and inspectable) and the planned hidden-vector rounds;
-  banning all calls would ban precompiles too.
+  pinned and inspectable) and hidden-vector rounds, whose unseen
+  inputs an oracle would have to answer live; banning all calls
+  would ban precompiles too.
 - **No fresh-deployment proof.** Nothing on-chain proves when a
   contract was deployed, so the arena does not pretend to require
   it. Codehash pinning is the substitute: whatever code scored is
   identified forever.
-- **Public vectors can be overfit.** A solution can hardcode the
-  known inputs. Hidden-vector commit/reveal rounds are the
-  planned answer and are not built yet.
+- **Public vectors can be overfit** — on a plain challenge. A
+  solution can hardcode the known inputs; creators who care
+  enable a hidden round (commit/reveal with a reveal bond), and
+  the overfitter is disqualified on inputs it never saw. See
+  [hidden-vectors.md](hidden-vectors.md).
 - **The scan is a denylist of two opcodes**, not a proof of
   honesty. It removes code-forwarding; it cannot remove every
   trick. Scores are evidence, and the pinned bytecode lets anyone
