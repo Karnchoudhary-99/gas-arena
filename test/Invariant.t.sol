@@ -260,7 +260,33 @@ contract InvariantTest is Test {
             bool settled = finalized || arena.isCancelled(id);
             if (!settled) accounted += pool + bond;
             accounted += _claimableSum(id);
+            _assertPoolAccounting(id, pool, bond, settled);
         }
         assertEq(address(arena).balance, accounted, "arena balance != accounted ETH");
+    }
+
+    /// @dev Per-challenge money accounting, checked inside the
+    ///   conservation campaign so it costs no second campaign:
+    ///   the pool is exactly sponsor/creator contributions plus one
+    ///   entry fee per registered player (improvements are free, so
+    ///   a second fee from anyone would break this), claimable is
+    ///   zero before settlement, and after settlement claimable
+    ///   plus everything already claimed equals pool + bond to the
+    ///   wei — the split, void refund and cancellation refund all
+    ///   have to land on that total.
+    function _assertPoolAccounting(uint256 id, uint256 pool, uint256 bond, bool settled) internal view {
+        (uint256 entryFee,,,) = arena.getPrizeInfo(id);
+        address[] memory sponsors = arena.getSponsors(id, 0, 100);
+        uint256 contributions = 0;
+        for (uint256 i = 0; i < sponsors.length; ++i) {
+            contributions += arena.contributionOf(id, sponsors[i]);
+        }
+        assertEq(pool, contributions + entryFee * arena.playerCount(id), "pool != contributions + entry fees");
+        if (settled) {
+            assertEq(_claimableSum(id) + handler.ghostClaimed(id), pool + bond, "settled claimable != pool + bond");
+        } else {
+            assertEq(_claimableSum(id), 0, "claimable before settlement");
+            assertEq(handler.ghostClaimed(id), 0, "claimed before settlement");
+        }
     }
 }
