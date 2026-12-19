@@ -198,6 +198,45 @@ contract Arena {
 
     /// @notice What {previewSubmission} reports: the practice
     ///   result plus what {submit} would do with it right now.
+    /// @notice One player's arena-wide record, aggregated by
+    ///   {playerProfile} from the challenges they entered.
+    struct PlayerProfile {
+        uint256 entered;
+        uint256 submissions;
+        /// @dev Unsettled challenges where the player currently
+        ///   ranks first on the board that counts (final board
+        ///   once a hidden round completes).
+        uint256 leading;
+        /// @dev Finalized, non-voided challenges ranked first.
+        uint256 wins;
+        /// @dev Finalized, non-voided challenges ranked 1-3
+        ///   (wins included).
+        uint256 podiums;
+        uint256 disqualifications;
+        /// @dev Unclaimed wei across entered challenges.
+        uint256 claimable;
+    }
+
+    /// @notice One creator's arena-wide record, aggregated by
+    ///   {creatorProfile} from the challenges they created.
+    struct CreatorProfile {
+        uint256 challenges;
+        uint256 seasons;
+        /// @dev Accepting submissions right now.
+        uint256 open;
+        /// @dev Deadline passed, not yet finalized or cancelled
+        ///   (hidden reveal/scoring may still be pending).
+        uint256 awaitingFinalization;
+        uint256 finalized;
+        uint256 cancelled;
+        /// @dev Seed plus any sponsor top-ups the creator made to
+        ///   their own challenges (entry fees excluded).
+        uint256 totalContributed;
+        /// @dev Unclaimed wei on their own challenges: returned
+        ///   hidden bonds, cancellation refunds, no-player pools.
+        uint256 claimable;
+    }
+
     struct SubmissionPreview {
         bool passes;
         uint256 score;
@@ -275,6 +314,22 @@ contract Arena {
     ///   0 = never scored in this season. Doubles as the seen-check
     ///   when registering and the last standings tie-break.
     mapping(uint256 seasonId => mapping(address player => uint256 indexPlusOne)) private _seasonPlayerIndex;
+
+    /// @dev Discovery indexes, in creation / first-entry order.
+    ///   Without them a fresh client would need an event indexer
+    ///   just to answer "what has this creator published?" or
+    ///   "which challenges has this player entered?" — the arena's
+    ///   promise is that chain state alone is enough. Appended
+    ///   exactly once per challenge/season/entry, so `submit` and
+    ///   creation stay O(1).
+    mapping(address creator => uint256[] challengeIds) private _creatorChallenges;
+    mapping(address creator => uint256[] seasonIds) private _creatorSeasons;
+    mapping(address player => uint256[] challengeIds) private _playerChallenges;
+
+    /// @notice Scored submissions per player across all challenges.
+    ///   Failed submissions revert and never count, matching the
+    ///   per-challenge history rule.
+    mapping(address player => uint256 submissions) public submissionsOf;
 
     /// @dev Reentrancy mutex for {claimPrize}, the arena's only
     ///   outbound transfer. Claimable is also zeroed before paying,
@@ -570,6 +625,8 @@ contract Arena {
             c.prizeSharesBps.push(prizeSharesBps[i]);
         }
 
+        _creatorChallenges[msg.sender].push(challengeId);
+
         // Emit from storage: with eight parameters in scope, naming
         // the calldata locals again here overflows the stack.
         emit ChallengeCreated(challengeId, c.creator, c.title, c.inputs.length, c.deadline);
@@ -615,7 +672,9 @@ contract Arena {
             // bestOf is only ever written with a positive score, so
             // zero reliably means "not registered yet".
             c.players.push(msg.sender);
+            _playerChallenges[msg.sender].push(challengeId);
         }
+        submissionsOf[msg.sender] += 1;
         if (previousBest == 0 && c.inSeason) {
             // First score in this season: join its player registry,
             // so standings include everyone who showed up — even a
@@ -1313,6 +1372,7 @@ contract Arena {
         s.creator = msg.sender;
         s.title = title;
         s.endsAt = endsAt;
+        _creatorSeasons[msg.sender].push(seasonId);
         emit SeasonCreated(seasonId, s.creator, s.title, s.endsAt);
     }
 
