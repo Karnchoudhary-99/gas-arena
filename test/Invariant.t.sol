@@ -45,6 +45,18 @@ contract ArenaHandler is Test {
     ///   not be checked after the first claim.
     mapping(uint256 challengeId => uint256 weiClaimed) public ghostClaimed;
 
+    /// @notice Reachability counters: how often each lifecycle
+    ///   transition actually succeeded during a campaign. The
+    ///   seeded-walk test asserts these are non-zero, so the
+    ///   invariants cannot pass vacuously on a campaign that never
+    ///   settles anything.
+    uint256 public ghostSubmissions;
+    uint256 public ghostHiddenEnabled;
+    uint256 public ghostReveals;
+    uint256 public ghostFinalized;
+    uint256 public ghostCancelled;
+    uint256 public ghostClaims;
+
     uint256 internal constant MAX_CHALLENGES = 5;
     bytes32 internal constant HIDDEN_SALT = keccak256("invariant-hidden-salt");
 
@@ -139,7 +151,9 @@ contract ArenaHandler is Test {
         (uint256 entryFee,,,) = arena.getPrizeInfo(challengeId);
         uint256 fee = arena.bestOf(challengeId, player) == 0 ? entryFee : 0;
         vm.prank(player);
-        try arena.submit{value: fee}(challengeId, solutions[solutionSeed % solutions.length]) {} catch {}
+        try arena.submit{value: fee}(challengeId, solutions[solutionSeed % solutions.length]) {
+            ++ghostSubmissions;
+        } catch {}
     }
 
     function enableHiddenRound(uint256 challengeSeed, uint256 bondAmount) external {
@@ -148,15 +162,18 @@ contract ArenaHandler is Test {
         (,,,, uint256 deadline,,,) = arena.getChallenge(challengeId);
         (bytes[] memory inputs, bytes32[] memory expected) = _hiddenVectors();
         bytes32 commitment = arena.hiddenCommitmentFor(inputs, expected, HIDDEN_SALT);
-        try arena.enableHiddenRound{value: bound(bondAmount, 1, 1 ether)}(challengeId, commitment, deadline + 1 days) {}
-            catch {}
+        try arena.enableHiddenRound{value: bound(bondAmount, 1, 1 ether)}(challengeId, commitment, deadline + 1 days) {
+            ++ghostHiddenEnabled;
+        } catch {}
     }
 
     function revealHiddenVectors(uint256 challengeSeed) external {
         (bool ok, uint256 challengeId) = _pick(challengeSeed);
         if (!ok) return;
         (bytes[] memory inputs, bytes32[] memory expected) = _hiddenVectors();
-        try arena.revealHiddenVectors(challengeId, inputs, expected, HIDDEN_SALT) {} catch {}
+        try arena.revealHiddenVectors(challengeId, inputs, expected, HIDDEN_SALT) {
+            ++ghostReveals;
+        } catch {}
     }
 
     function scoreHiddenBatch(uint256 challengeSeed) external {
@@ -168,13 +185,17 @@ contract ArenaHandler is Test {
     function cancelChallenge(uint256 challengeSeed) external {
         (bool ok, uint256 challengeId) = _pick(challengeSeed);
         if (!ok) return;
-        try arena.cancelChallenge(challengeId) {} catch {}
+        try arena.cancelChallenge(challengeId) {
+            ++ghostCancelled;
+        } catch {}
     }
 
     function finalize(uint256 challengeSeed) external {
         (bool ok, uint256 challengeId) = _pick(challengeSeed);
         if (!ok) return;
-        try arena.finalize(challengeId) {} catch {}
+        try arena.finalize(challengeId) {
+            ++ghostFinalized;
+        } catch {}
     }
 
     function claimPrize(uint256 challengeSeed, uint256 actorSeed) external {
@@ -189,6 +210,7 @@ contract ArenaHandler is Test {
         vm.prank(claimer);
         try arena.claimPrize(challengeId) {
             ghostClaimed[challengeId] += amount;
+            ++ghostClaims;
         } catch {}
     }
 
