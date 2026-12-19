@@ -378,4 +378,95 @@ contract InvariantTest is Test {
             }
         }
     }
+
+    /// @notice Hidden-round state stays coherent in every
+    ///   interleaving: a bond exists exactly when a round is
+    ///   enabled, reveal and void are mutually exclusive, the
+    ///   scored counter equals the number of players flagged
+    ///   scored, disqualification zeroes final and hidden scores,
+    ///   a qualified final score is exactly public best + hidden,
+    ///   nothing hidden-scored exists before reveal, and a
+    ///   finalized hidden challenge is either fully scored or
+    ///   voided — never settled on public scores alone.
+    function invariant_hiddenRoundConsistency() public view {
+        uint256 count = arena.challengeCount();
+        for (uint256 id = 0; id < count; ++id) {
+            _assertHiddenConsistency(id);
+        }
+    }
+
+    function _assertHiddenConsistency(uint256 id) internal view {
+        (
+            bool enabled,
+            bytes32 commitment,
+            uint256 revealDeadline,
+            uint256 bond,
+            bool revealed,
+            bool voided,
+            uint256 hiddenVectors,
+            uint256 scoredPlayers,
+            uint256 totalPlayers
+        ) = arena.hiddenStatus(id);
+        (,,,, uint256 deadline,,,) = arena.getChallenge(id);
+        (,, bool finalized,) = arena.getPrizeInfo(id);
+        assertEq(enabled, commitment != bytes32(0), "enabled != commitment set");
+        assertEq(bond > 0, enabled, "bond exists iff round enabled");
+        if (enabled) assertGt(revealDeadline, deadline, "reveal deadline not after deadline");
+        if (revealed) {
+            assertTrue(enabled, "revealed without a round");
+            assertGt(hiddenVectors, 0, "revealed with no vectors");
+            assertFalse(voided, "revealed and voided");
+        }
+        if (voided) {
+            assertTrue(finalized, "voided but not finalized");
+            assertFalse(revealed, "voided after reveal");
+        }
+        if (finalized && enabled && revealed) {
+            assertEq(scoredPlayers, totalPlayers, "finalized before hidden scoring complete");
+        }
+        if (finalized && enabled && !revealed) {
+            assertTrue(voided, "finalized unrevealed without voiding");
+        }
+        if (arena.isCancelled(id)) {
+            assertFalse(finalized, "cancelled and finalized");
+            assertFalse(voided, "cancelled and voided");
+        }
+
+        address[] memory players = arena.getPlayers(id, 0, 100);
+        assertEq(players.length, totalPlayers, "player count mismatch");
+        uint256 flagged = _assertHiddenPlayers(id, players, revealed);
+        assertEq(scoredPlayers, flagged, "hiddenScoredCount != flagged players");
+        assertLe(scoredPlayers, totalPlayers, "more hidden-scored than players");
+    }
+
+    function _assertHiddenPlayers(uint256 id, address[] memory players, bool revealed)
+        internal
+        view
+        returns (uint256 flagged)
+    {
+        for (uint256 i = 0; i < players.length; ++i) {
+            address player = players[i];
+            bool scored = arena.hiddenScoredOf(id, player);
+            bool dq = arena.disqualifiedOf(id, player);
+            uint256 hiddenScore = arena.hiddenScoreOf(id, player);
+            uint256 finalScore = arena.finalScoreOf(id, player);
+            if (scored) ++flagged;
+            if (!revealed) {
+                assertFalse(scored, "hidden-scored before reveal");
+                assertFalse(dq, "disqualified before reveal");
+                assertEq(finalScore, 0, "final score before reveal");
+            }
+            if (dq) {
+                assertTrue(scored, "disqualified without scoring");
+                assertEq(hiddenScore, 0, "disqualified with hidden score");
+                assertEq(finalScore, 0, "disqualified with final score");
+            }
+            if (finalScore > 0) {
+                assertTrue(scored && !dq, "final score without qualifying");
+                assertGt(hiddenScore, 0, "final score with zero hidden");
+                assertEq(finalScore, arena.bestOf(id, player) + hiddenScore, "final != best + hidden");
+            }
+            if (hiddenScore > 0) assertGt(finalScore, 0, "hidden score without final");
+        }
+    }
 }
