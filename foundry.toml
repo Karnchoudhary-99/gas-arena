@@ -10,3 +10,13 @@ optimizer_runs = 200
 # pinned so scores are reproducible across machines and CI.
 [profile.default.fuzz]
 runs = 256
+
+# Stateful invariant campaign (test/Invariant.t.sol): bounded so a
+# plain `forge test` stays fast; CI runs the deeper profile below.
+[profile.default.invariant]
+runs = 48
+depth = 64
+
+[profile.ci.invariant]
+runs = 128
+depth = 80
