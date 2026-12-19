@@ -118,4 +118,72 @@ contract CancellationTest is Test {
         arena.addPrize{value: 1 wei}(id);
         assertEq(arena.contributionOf(id, first), 2 wei);
     }
+
+    function testCancelRefundsEveryContributorExactly() public {
+        uint256 id = _challenge(0.1 ether, 1 ether);
+        vm.prank(sponsor);
+        arena.addPrize{value: 0.5 ether}(id);
+        vm.prank(sponsor2);
+        arena.addPrize{value: 0.25 ether}(id);
+        vm.prank(sponsor);
+        arena.addPrize{value: 0.5 ether}(id);
+
+        vm.expectEmit(true, false, false, true, address(arena));
+        emit Arena.ChallengeCancelled(id, 2.25 ether, 0);
+        vm.prank(creator);
+        arena.cancelChallenge(id);
+
+        assertTrue(arena.isCancelled(id));
+        assertEq(arena.claimableOf(id, creator), 1 ether);
+        assertEq(arena.claimableOf(id, sponsor), 1 ether);
+        assertEq(arena.claimableOf(id, sponsor2), 0.25 ether);
+        // Historical record stands after cancellation.
+        assertEq(arena.contributionOf(id, sponsor), 1 ether);
+    }
+
+    function testRefundsArePulledWithClaimPrize() public {
+        uint256 id = _challenge(0, 1 ether);
+        vm.prank(sponsor);
+        arena.addPrize{value: 0.5 ether}(id);
+        vm.prank(creator);
+        arena.cancelChallenge(id);
+
+        uint256 sponsorBefore = sponsor.balance;
+        vm.prank(sponsor);
+        arena.claimPrize(id);
+        assertEq(sponsor.balance, sponsorBefore + 0.5 ether);
+        assertEq(arena.claimableOf(id, sponsor), 0);
+
+        // Second claim has nothing left to take.
+        vm.prank(sponsor);
+        vm.expectRevert(abi.encodeWithSelector(Arena.NothingToClaim.selector, id));
+        arena.claimPrize(id);
+
+        uint256 creatorBefore = creator.balance;
+        vm.prank(creator);
+        arena.claimPrize(id);
+        assertEq(creator.balance, creatorBefore + 1 ether);
+        assertEq(address(arena).balance, 0);
+    }
+
+    function testCancelFreeChallengeWithNoPool() public {
+        uint256 id = _challenge(0, 0);
+        vm.prank(creator);
+        arena.cancelChallenge(id);
+        assertTrue(arena.isCancelled(id));
+        assertEq(arena.claimableOf(id, creator), 0);
+    }
+
+    function testCancelReturnsHiddenBondToCreator() public {
+        uint256 id = _challenge(0, 1 ether);
+        (bytes[] memory inputs, bytes32[] memory expected) = _vectors();
+        bytes32 commitment = arena.hiddenCommitmentFor(inputs, expected, bytes32(uint256(42)));
+        vm.prank(creator);
+        arena.enableHiddenRound{value: 0.3 ether}(id, commitment, block.timestamp + 2 days);
+
+        vm.prank(creator);
+        arena.cancelChallenge(id);
+        // Seed refund + bond, both claimable by the creator.
+        assertEq(arena.claimableOf(id, creator), 1.3 ether);
+    }
 }
