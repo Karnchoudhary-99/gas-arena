@@ -198,6 +198,45 @@ contract Arena {
 
     /// @notice What {previewSubmission} reports: the practice
     ///   result plus what {submit} would do with it right now.
+    /// @notice One player's arena-wide record, aggregated by
+    ///   {playerProfile} from the challenges they entered.
+    struct PlayerProfile {
+        uint256 entered;
+        uint256 submissions;
+        /// @dev Unsettled challenges where the player currently
+        ///   ranks first on the board that counts (final board
+        ///   once a hidden round completes).
+        uint256 leading;
+        /// @dev Finalized, non-voided challenges ranked first.
+        uint256 wins;
+        /// @dev Finalized, non-voided challenges ranked 1-3
+        ///   (wins included).
+        uint256 podiums;
+        uint256 disqualifications;
+        /// @dev Unclaimed wei across entered challenges.
+        uint256 claimable;
+    }
+
+    /// @notice One creator's arena-wide record, aggregated by
+    ///   {creatorProfile} from the challenges they created.
+    struct CreatorProfile {
+        uint256 challenges;
+        uint256 seasons;
+        /// @dev Accepting submissions right now.
+        uint256 open;
+        /// @dev Deadline passed, not yet finalized or cancelled
+        ///   (hidden reveal/scoring may still be pending).
+        uint256 awaitingFinalization;
+        uint256 finalized;
+        uint256 cancelled;
+        /// @dev Seed plus any sponsor top-ups the creator made to
+        ///   their own challenges (entry fees excluded).
+        uint256 totalContributed;
+        /// @dev Unclaimed wei on their own challenges: returned
+        ///   hidden bonds, cancellation refunds, no-player pools.
+        uint256 claimable;
+    }
+
     struct SubmissionPreview {
         bool passes;
         uint256 score;
@@ -275,6 +314,22 @@ contract Arena {
     ///   0 = never scored in this season. Doubles as the seen-check
     ///   when registering and the last standings tie-break.
     mapping(uint256 seasonId => mapping(address player => uint256 indexPlusOne)) private _seasonPlayerIndex;
+
+    /// @dev Discovery indexes, in creation / first-entry order.
+    ///   Without them a fresh client would need an event indexer
+    ///   just to answer "what has this creator published?" or
+    ///   "which challenges has this player entered?" — the arena's
+    ///   promise is that chain state alone is enough. Appended
+    ///   exactly once per challenge/season/entry, so `submit` and
+    ///   creation stay O(1).
+    mapping(address creator => uint256[] challengeIds) private _creatorChallenges;
+    mapping(address creator => uint256[] seasonIds) private _creatorSeasons;
+    mapping(address player => uint256[] challengeIds) private _playerChallenges;
+
+    /// @notice Scored submissions per player across all challenges.
+    ///   Failed submissions revert and never count, matching the
+    ///   per-challenge history rule.
+    mapping(address player => uint256 submissions) public submissionsOf;
 
     /// @dev Reentrancy mutex for {claimPrize}, the arena's only
     ///   outbound transfer. Claimable is also zeroed before paying,
@@ -570,6 +625,8 @@ contract Arena {
             c.prizeSharesBps.push(prizeSharesBps[i]);
         }
 
+        _creatorChallenges[msg.sender].push(challengeId);
+
         // Emit from storage: with eight parameters in scope, naming
         // the calldata locals again here overflows the stack.
         emit ChallengeCreated(challengeId, c.creator, c.title, c.inputs.length, c.deadline);
@@ -615,7 +672,9 @@ contract Arena {
             // bestOf is only ever written with a positive score, so
             // zero reliably means "not registered yet".
             c.players.push(msg.sender);
+            _playerChallenges[msg.sender].push(challengeId);
         }
+        submissionsOf[msg.sender] += 1;
         if (previousBest == 0 && c.inSeason) {
             // First score in this season: join its player registry,
             // so standings include everyone who showed up — even a
@@ -1313,6 +1372,7 @@ contract Arena {
         s.creator = msg.sender;
         s.title = title;
         s.endsAt = endsAt;
+        _creatorSeasons[msg.sender].push(seasonId);
         emit SeasonCreated(seasonId, s.creator, s.title, s.endsAt);
     }
 
@@ -1855,7 +1915,17 @@ contract Arena {
         view
         returns (uint256 rank, uint256 score, uint256 gapToLeader)
     {
-        Challenge storage c = _challenge(challengeId);
+        return _rankOf(challengeId, _challenge(challengeId), player);
+    }
+
+    /// @dev {rankOf} against an already-loaded challenge, shared
+    ///   with {playerProfile} so a profile can never disagree with
+    ///   the board a client renders from {rankOf}.
+    function _rankOf(uint256 challengeId, Challenge storage c, address player)
+        internal
+        view
+        returns (uint256 rank, uint256 score, uint256 gapToLeader)
+    {
         bool finalBoard = _hiddenComplete(c);
         score = finalBoard ? finalScoreOf[challengeId][player] : bestOf[challengeId][player];
         if (score == 0) return (0, 0, 0);
@@ -1873,6 +1943,178 @@ contract Arena {
             }
         }
         gapToLeader = score - leaderScore;
+    }
+
+    /// @notice A player's whole arena record in one call: entered,
+    ///   submissions, currently leading, wins, podiums,
+    ///   disqualifications and unclaimed wei. Ranks read the board
+    ///   that counts per challenge (final scores once a hidden
+    ///   round completes, so a disqualified overfitter's public
+    ///   lead never counts as leading or as a win), and a voided
+    ///   challenge crowns nobody. An address that never scored
+    ///   gets an all-zero profile, not a revert.
+    /// @dev Walks the player's entered challenges inside the view;
+    ///   cost falls on the reader, like {leaderboard}.
+    function playerProfile(address player) external view returns (PlayerProfile memory profile) {
+        uint256[] storage entered = _playerChallenges[player];
+        profile.entered = entered.length;
+        profile.submissions = submissionsOf[player];
+        for (uint256 i = 0; i < entered.length; ++i) {
+            uint256 challengeId = entered[i];
+            Challenge storage c = _challenges[challengeId];
+            if (disqualifiedOf[challengeId][player]) ++profile.disqualifications;
+            profile.claimable += claimableOf[challengeId][player];
+            (uint256 rank,,) = _rankOf(challengeId, c, player);
+            if (rank == 0) continue;
+            if (c.finalized) {
+                if (!c.hiddenVoided && rank == 1) ++profile.wins;
+                if (!c.hiddenVoided && rank <= 3) ++profile.podiums;
+            } else if (!c.cancelled && rank == 1) {
+                ++profile.leading;
+            }
+        }
+    }
+
+    /// @notice A creator's whole arena record in one call:
+    ///   challenges and seasons published, how many are open,
+    ///   awaiting finalization, finalized or cancelled, what the
+    ///   creator put into their own pools, and unclaimed wei
+    ///   sitting on their challenges (returned bonds, cancellation
+    ///   refunds, no-player pools). The counts partition the
+    ///   challenges: open + awaitingFinalization + finalized +
+    ///   cancelled always equals the total. An address that never
+    ///   created anything gets an all-zero profile.
+    function creatorProfile(address creator) external view returns (CreatorProfile memory profile) {
+        uint256[] storage created = _creatorChallenges[creator];
+        profile.challenges = created.length;
+        profile.seasons = _creatorSeasons[creator].length;
+        for (uint256 i = 0; i < created.length; ++i) {
+            uint256 challengeId = created[i];
+            Challenge storage c = _challenges[challengeId];
+            profile.totalContributed += contributionOf[challengeId][creator];
+            profile.claimable += claimableOf[challengeId][creator];
+            if (c.cancelled) {
+                ++profile.cancelled;
+            } else if (c.finalized) {
+                ++profile.finalized;
+            } else if (block.timestamp <= c.deadline) {
+                ++profile.open;
+            } else {
+                ++profile.awaitingFinalization;
+            }
+        }
+    }
+
+    /// @notice How many challenges a creator has published.
+    function creatorChallengeCount(address creator) external view returns (uint256) {
+        return _creatorChallenges[creator].length;
+    }
+
+    /// @notice A creator's challenges in creation order, paged
+    ///   like {getPlayers}: empty page past the end, limit clamped.
+    function getCreatorChallenges(address creator, uint256 offset, uint256 limit)
+        external
+        view
+        returns (uint256[] memory page)
+    {
+        return _pageIds(_creatorChallenges[creator], offset, limit);
+    }
+
+    /// @notice How many seasons a creator has opened.
+    function creatorSeasonCount(address creator) external view returns (uint256) {
+        return _creatorSeasons[creator].length;
+    }
+
+    /// @notice A creator's seasons in creation order, paged like
+    ///   {getCreatorChallenges}.
+    function getCreatorSeasons(address creator, uint256 offset, uint256 limit)
+        external
+        view
+        returns (uint256[] memory page)
+    {
+        return _pageIds(_creatorSeasons[creator], offset, limit);
+    }
+
+    /// @notice How many distinct challenges a player has entered
+    ///   (first scored submission in each; improvements do not
+    ///   re-enter). Zero for an address that never scored.
+    function playerChallengeCount(address player) external view returns (uint256) {
+        return _playerChallenges[player].length;
+    }
+
+    /// @notice Challenges a player entered, in first-entry order,
+    ///   paged like {getCreatorChallenges}.
+    function getPlayerChallenges(address player, uint256 offset, uint256 limit)
+        external
+        view
+        returns (uint256[] memory page)
+    {
+        return _pageIds(_playerChallenges[player], offset, limit);
+    }
+
+    /// @notice Newest challenges first, paged: offset 0 is the
+    ///   most recently created challenge. The discovery feed a
+    ///   client renders on its home screen, straight from state.
+    function recentChallenges(uint256 offset, uint256 limit) external view returns (uint256[] memory page) {
+        uint256 total = _challenges.length;
+        uint256 count = _pageSize(total, offset, limit);
+        page = new uint256[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            page[i] = total - 1 - offset - i;
+        }
+    }
+
+    /// @notice Challenges accepting submissions right now, soonest
+    ///   deadline first (ties by creation order), paged. Returns
+    ///   the page plus the total open count so a client can render
+    ///   "page 1 of N" from one call. A challenge is open exactly
+    ///   when {submit} would accept an entry: not cancelled, not
+    ///   finalized, and `block.timestamp <= deadline` (the deadline
+    ///   second itself still counts, matching {submit}).
+    /// @dev Scans and insertion-sorts in memory inside the view,
+    ///   like {leaderboard}: the cost falls on the reader
+    ///   (free via eth_call) and no state-changing path pays it.
+    function openChallenges(uint256 offset, uint256 limit)
+        external
+        view
+        returns (uint256[] memory page, uint256 totalOpen)
+    {
+        uint256[] memory open = new uint256[](_challenges.length);
+        for (uint256 i = 0; i < _challenges.length; ++i) {
+            Challenge storage c = _challenges[i];
+            if (!c.cancelled && !c.finalized && block.timestamp <= c.deadline) {
+                open[totalOpen] = i;
+                ++totalOpen;
+            }
+        }
+        for (uint256 i = 1; i < totalOpen; ++i) {
+            uint256 id = open[i];
+            uint256 deadline = _challenges[id].deadline;
+            uint256 j = i;
+            while (j > 0 && _challenges[open[j - 1]].deadline > deadline) {
+                open[j] = open[j - 1];
+                --j;
+            }
+            open[j] = id;
+        }
+        uint256 count = _pageSize(totalOpen, offset, limit);
+        page = new uint256[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            page[i] = open[offset + i];
+        }
+    }
+
+    /// @dev One page of a stored id list.
+    function _pageIds(uint256[] storage ids, uint256 offset, uint256 limit)
+        internal
+        view
+        returns (uint256[] memory page)
+    {
+        uint256 count = _pageSize(ids.length, offset, limit);
+        page = new uint256[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            page[i] = ids[offset + i];
+        }
     }
 
     /// @dev Strict ranking order: lower score first, earlier best
