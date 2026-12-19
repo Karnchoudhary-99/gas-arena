@@ -3,24 +3,8 @@ pragma solidity 0.8.39;
 
 import {Test} from "forge-std/Test.sol";
 import {Arena} from "../src/Arena.sol";
-import {ISolution} from "../src/ISolution.sol";
 import {SumArrayNaive, SumArrayOptimized} from "../src/examples/SumArray.sol";
-
-/// @dev The overfitter the hidden round exists to catch: it never
-///   sums anything, it just recognises the two public vectors by
-///   length and returns their known answers. Blazingly cheap on
-///   the public board, wrong on any input it has not seen.
-contract HardcodedSumSolution is ISolution {
-    function solve(bytes calldata input) external pure returns (bytes memory) {
-        uint256 length;
-        assembly {
-            length := calldataload(add(input.offset, 0x20))
-        }
-        if (length == 3) return abi.encode(uint256(6));
-        if (length == 5) return abi.encode(uint256(150));
-        return abi.encode(uint256(0));
-    }
-}
+import {HardcodedSumSolution} from "../src/examples/HardcodedSum.sol";
 
 contract HiddenVectorsTest is Test {
     Arena internal arena;
