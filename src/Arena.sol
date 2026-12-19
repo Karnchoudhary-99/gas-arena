@@ -565,6 +565,7 @@ contract Arena {
     /// @return score Total measured gas across all vectors.
     function submit(uint256 challengeId, address solution) external payable returns (uint256 score) {
         Challenge storage c = _challenge(challengeId);
+        if (c.cancelled) revert ChallengeIsCancelled(challengeId);
         if (block.timestamp > c.deadline) revert ChallengeClosed(challengeId);
         if (solution.code.length == 0) revert SolutionNotContract();
         if (solution.code.length > MAX_SOLUTION_BYTES) revert SolutionTooLarge(solution.code.length);
@@ -659,6 +660,7 @@ contract Arena {
     function enableHiddenRound(uint256 challengeId, bytes32 commitment, uint256 revealDeadline) external payable {
         Challenge storage c = _challenge(challengeId);
         if (msg.sender != c.creator) revert NotChallengeCreator(challengeId);
+        if (c.cancelled) revert ChallengeIsCancelled(challengeId);
         if (c.hiddenCommitment != bytes32(0)) revert HiddenAlreadyEnabled(challengeId);
         if (commitment == bytes32(0)) revert HiddenCommitmentEmpty();
         if (msg.value == 0) revert HiddenBondRequired();
@@ -730,6 +732,7 @@ contract Arena {
         bytes32 salt
     ) external {
         Challenge storage c = _challenge(challengeId);
+        if (c.cancelled) revert ChallengeIsCancelled(challengeId);
         if (c.hiddenCommitment == bytes32(0)) revert HiddenNotEnabled(challengeId);
         if (c.hiddenRevealed) revert HiddenAlreadyRevealed(challengeId);
         if (block.timestamp <= c.deadline) revert RevealTooEarly(challengeId);
@@ -869,6 +872,7 @@ contract Arena {
     function addPrize(uint256 challengeId) external payable {
         Challenge storage c = _challenge(challengeId);
         if (msg.value == 0) revert ZeroPrize();
+        if (c.cancelled) revert ChallengeIsCancelled(challengeId);
         if (block.timestamp > c.deadline || c.finalized) revert PrizeClosed(challengeId);
         _recordContribution(challengeId, c, msg.sender, msg.value);
         c.prizePool += msg.value;
@@ -902,6 +906,59 @@ contract Arena {
         }
     }
 
+    /// @notice Cancel your challenge before anyone has entered:
+    ///   the escape hatch for a mistyped vector, a wrong deadline
+    ///   or a prize you can no longer fund. Only the creator, only
+    ///   while submissions are still open, and only with zero
+    ///   scored submissions — once a player has entered (and
+    ///   maybe paid an entry fee) the challenge must run its
+    ///   course to {finalize}, so a creator can never cancel
+    ///   their way out of paying a winner.
+    /// @dev Every contributor is refunded exactly what they put
+    ///   in (creator seed and sponsor top-ups alike) and the
+    ///   hidden-round bond returns to the creator, all as
+    ///   claimable balances pulled with {claimPrize} — nobody is
+    ///   pushed ETH, so a contributor whose address rejects
+    ///   transfers cannot block the cancellation. With zero
+    ///   submissions no entry fees exist, so contributions sum
+    ///   to the pool to the wei. A season challenge detaches from
+    ///   its season (swap-and-pop), so the season champion is
+    ///   never left waiting on a challenge that will not settle.
+    function cancelChallenge(uint256 challengeId) external {
+        Challenge storage c = _challenge(challengeId);
+        if (msg.sender != c.creator) revert NotChallengeCreator(challengeId);
+        if (c.cancelled) revert ChallengeIsCancelled(challengeId);
+        if (block.timestamp > c.deadline) revert ChallengeClosed(challengeId);
+        if (c.submissions > 0) revert ChallengeHasSubmissions(challengeId);
+
+        c.cancelled = true;
+        for (uint256 i = 0; i < c.sponsors.length; ++i) {
+            address contributor = c.sponsors[i];
+            claimableOf[challengeId][contributor] += contributionOf[challengeId][contributor];
+        }
+        if (c.hiddenBond > 0) claimableOf[challengeId][c.creator] += c.hiddenBond;
+        if (c.inSeason) {
+            uint256[] storage ids = _seasons[c.seasonId].challengeIds;
+            for (uint256 i = 0; i < ids.length; ++i) {
+                if (ids[i] == challengeId) {
+                    ids[i] = ids[ids.length - 1];
+                    ids.pop();
+                    break;
+                }
+            }
+            c.inSeason = false;
+        }
+        emit ChallengeCancelled(challengeId, c.prizePool, c.hiddenBond);
+    }
+
+    /// @notice Whether a challenge was cancelled before entries
+    ///   opened. A cancelled challenge accepts no submissions,
+    ///   prizes or hidden rounds and never finalizes; its refunds
+    ///   sit in {claimableOf}.
+    function isCancelled(uint256 challengeId) external view returns (bool) {
+        return _challenge(challengeId).cancelled;
+    }
+
     /// @notice Split the prize pool into claimable balances. Anyone
     ///   may call this once the deadline has passed; it runs exactly
     ///   once, pays the leaderboard order the board already shows,
@@ -927,6 +984,7 @@ contract Arena {
     ///   up a challenge nobody entered.
     function finalize(uint256 challengeId) external {
         Challenge storage c = _challenge(challengeId);
+        if (c.cancelled) revert ChallengeIsCancelled(challengeId);
         if (block.timestamp <= c.deadline) revert ChallengeNotEnded(challengeId);
         if (c.finalized) revert AlreadyFinalized(challengeId);
         if (c.hiddenCommitment != bytes32(0) && !c.hiddenRevealed) {
@@ -1095,6 +1153,7 @@ contract Arena {
         if (msg.sender != s.creator) revert NotSeasonCreator(seasonId);
         if (msg.sender != c.creator) revert NotChallengeCreator(challengeId);
         if (block.timestamp > s.endsAt) revert SeasonEnded(seasonId);
+        if (c.cancelled) revert ChallengeIsCancelled(challengeId);
         if (c.inSeason) revert ChallengeAlreadyInSeason(challengeId);
         if (c.submissions > 0) revert ChallengeHasSubmissions(challengeId);
         // A hidden round settles at its reveal deadline, not the
