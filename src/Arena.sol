@@ -1915,7 +1915,17 @@ contract Arena {
         view
         returns (uint256 rank, uint256 score, uint256 gapToLeader)
     {
-        Challenge storage c = _challenge(challengeId);
+        return _rankOf(challengeId, _challenge(challengeId), player);
+    }
+
+    /// @dev {rankOf} against an already-loaded challenge, shared
+    ///   with {playerProfile} so a profile can never disagree with
+    ///   the board a client renders from {rankOf}.
+    function _rankOf(uint256 challengeId, Challenge storage c, address player)
+        internal
+        view
+        returns (uint256 rank, uint256 score, uint256 gapToLeader)
+    {
         bool finalBoard = _hiddenComplete(c);
         score = finalBoard ? finalScoreOf[challengeId][player] : bestOf[challengeId][player];
         if (score == 0) return (0, 0, 0);
@@ -1933,6 +1943,36 @@ contract Arena {
             }
         }
         gapToLeader = score - leaderScore;
+    }
+
+    /// @notice A player's whole arena record in one call: entered,
+    ///   submissions, currently leading, wins, podiums,
+    ///   disqualifications and unclaimed wei. Ranks read the board
+    ///   that counts per challenge (final scores once a hidden
+    ///   round completes, so a disqualified overfitter's public
+    ///   lead never counts as leading or as a win), and a voided
+    ///   challenge crowns nobody. An address that never scored
+    ///   gets an all-zero profile, not a revert.
+    /// @dev Walks the player's entered challenges inside the view;
+    ///   cost falls on the reader, like {leaderboard}.
+    function playerProfile(address player) external view returns (PlayerProfile memory profile) {
+        uint256[] storage entered = _playerChallenges[player];
+        profile.entered = entered.length;
+        profile.submissions = submissionsOf[player];
+        for (uint256 i = 0; i < entered.length; ++i) {
+            uint256 challengeId = entered[i];
+            Challenge storage c = _challenges[challengeId];
+            if (disqualifiedOf[challengeId][player]) ++profile.disqualifications;
+            profile.claimable += claimableOf[challengeId][player];
+            (uint256 rank,,) = _rankOf(challengeId, c, player);
+            if (rank == 0) continue;
+            if (c.finalized) {
+                if (!c.hiddenVoided && rank == 1) ++profile.wins;
+                if (!c.hiddenVoided && rank <= 3) ++profile.podiums;
+            } else if (!c.cancelled && rank == 1) {
+                ++profile.leading;
+            }
+        }
     }
 
     /// @notice How many challenges a creator has published.
