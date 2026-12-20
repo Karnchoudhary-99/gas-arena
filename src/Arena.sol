@@ -7,6 +7,7 @@ import {VectorMeasure} from "./libraries/VectorMeasure.sol";
 import {Practice} from "./libraries/Practice.sol";
 import {Ranking} from "./libraries/Ranking.sol";
 import {SeasonStandings} from "./libraries/SeasonStandings.sol";
+import {Discovery} from "./libraries/Discovery.sol";
 import {Challenge, Season, Submission, PlayerProfile, CreatorProfile, SubmissionPreview} from "./ArenaTypes.sol";
 
 /// @title Arena
@@ -1412,30 +1413,17 @@ contract Arena {
     /// @dev Walks the player's entered challenges inside the view;
     ///   cost falls on the reader, like {leaderboard}.
     function playerProfile(address player) external view returns (PlayerProfile memory profile) {
-        uint256[] storage entered = _playerChallenges[player];
-        profile.entered = entered.length;
-        profile.submissions = submissionsOf[player];
-        for (uint256 i = 0; i < entered.length; ++i) {
-            uint256 challengeId = entered[i];
-            Challenge storage c = _challenges[challengeId];
-            if (disqualifiedOf[challengeId][player]) ++profile.disqualifications;
-            profile.claimable += claimableOf[challengeId][player];
-            (uint256 rank,,) = Ranking.rankOf(
-                c,
-                player,
-                bestOf[challengeId],
-                finalScoreOf[challengeId],
-                disqualifiedOf[challengeId],
-                _bestSeq[challengeId]
-            );
-            if (rank == 0) continue;
-            if (c.finalized) {
-                if (!c.hiddenVoided && rank == 1) ++profile.wins;
-                if (!c.hiddenVoided && rank <= 3) ++profile.podiums;
-            } else if (!c.cancelled && rank == 1) {
-                ++profile.leading;
-            }
-        }
+        return Discovery.playerProfile(
+            player,
+            _playerChallenges[player],
+            _challenges,
+            submissionsOf[player],
+            disqualifiedOf,
+            claimableOf,
+            bestOf,
+            finalScoreOf,
+            _bestSeq
+        );
     }
 
     /// @notice A creator's whole arena record in one call:
@@ -1448,24 +1436,14 @@ contract Arena {
     ///   cancelled always equals the total. An address that never
     ///   created anything gets an all-zero profile.
     function creatorProfile(address creator) external view returns (CreatorProfile memory profile) {
-        uint256[] storage created = _creatorChallenges[creator];
-        profile.challenges = created.length;
-        profile.seasons = _creatorSeasons[creator].length;
-        for (uint256 i = 0; i < created.length; ++i) {
-            uint256 challengeId = created[i];
-            Challenge storage c = _challenges[challengeId];
-            profile.totalContributed += contributionOf[challengeId][creator];
-            profile.claimable += claimableOf[challengeId][creator];
-            if (c.cancelled) {
-                ++profile.cancelled;
-            } else if (c.finalized) {
-                ++profile.finalized;
-            } else if (block.timestamp <= c.deadline) {
-                ++profile.open;
-            } else {
-                ++profile.awaitingFinalization;
-            }
-        }
+        return Discovery.creatorProfile(
+            creator,
+            _creatorChallenges[creator],
+            _creatorSeasons[creator].length,
+            _challenges,
+            contributionOf,
+            claimableOf
+        );
     }
 
     /// @notice How many challenges a creator has published.
@@ -1519,12 +1497,7 @@ contract Arena {
     ///   most recently created challenge. The discovery feed a
     ///   client renders on its home screen, straight from state.
     function recentChallenges(uint256 offset, uint256 limit) external view returns (uint256[] memory page) {
-        uint256 total = _challenges.length;
-        uint256 count = _pageSize(total, offset, limit);
-        page = new uint256[](count);
-        for (uint256 i = 0; i < count; ++i) {
-            page[i] = total - 1 - offset - i;
-        }
+        return Discovery.recentChallenges(_challenges.length, offset, limit);
     }
 
     /// @notice Challenges accepting submissions right now, soonest
@@ -1542,29 +1515,7 @@ contract Arena {
         view
         returns (uint256[] memory page, uint256 totalOpen)
     {
-        uint256[] memory open = new uint256[](_challenges.length);
-        for (uint256 i = 0; i < _challenges.length; ++i) {
-            Challenge storage c = _challenges[i];
-            if (!c.cancelled && !c.finalized && block.timestamp <= c.deadline) {
-                open[totalOpen] = i;
-                ++totalOpen;
-            }
-        }
-        for (uint256 i = 1; i < totalOpen; ++i) {
-            uint256 id = open[i];
-            uint256 deadline = _challenges[id].deadline;
-            uint256 j = i;
-            while (j > 0 && _challenges[open[j - 1]].deadline > deadline) {
-                open[j] = open[j - 1];
-                --j;
-            }
-            open[j] = id;
-        }
-        uint256 count = _pageSize(totalOpen, offset, limit);
-        page = new uint256[](count);
-        for (uint256 i = 0; i < count; ++i) {
-            page[i] = open[offset + i];
-        }
+        return Discovery.openChallenges(_challenges, offset, limit);
     }
 
     /// @dev One page of a stored id list.
