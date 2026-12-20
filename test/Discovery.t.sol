@@ -3,6 +3,7 @@ pragma solidity 0.8.39;
 
 import {Test} from "forge-std/Test.sol";
 import {Arena} from "../src/Arena.sol";
+import {CreatorProfile, PlayerProfile} from "../src/ArenaTypes.sol";
 import {ISolution} from "../src/ISolution.sol";
 import {SumArrayNaive, SumArrayOptimized} from "../src/examples/SumArray.sol";
 import {HardcodedSumSolution} from "../src/examples/HardcodedSum.sol";
@@ -204,7 +205,7 @@ contract DiscoveryTest is Test {
     }
 
     function testPlayerProfileZeroForStranger() public view {
-        Arena.PlayerProfile memory profile = arena.playerProfile(alice);
+        PlayerProfile memory profile = arena.playerProfile(alice);
         assertEq(profile.entered, 0);
         assertEq(profile.submissions, 0);
         assertEq(profile.leading, 0);
@@ -231,7 +232,7 @@ contract DiscoveryTest is Test {
         arena.submit(second, address(optimized));
         vm.stopPrank();
 
-        Arena.PlayerProfile memory before = arena.playerProfile(alice);
+        PlayerProfile memory before = arena.playerProfile(alice);
         assertEq(before.entered, 3);
         assertEq(before.submissions, 4);
         assertEq(before.leading, 2); // won + leading, both unsettled
@@ -242,13 +243,13 @@ contract DiscoveryTest is Test {
         arena.finalize(won);
         arena.finalize(second);
 
-        Arena.PlayerProfile memory profile = arena.playerProfile(alice);
+        PlayerProfile memory profile = arena.playerProfile(alice);
         assertEq(profile.leading, 1);
         assertEq(profile.wins, 1);
         assertEq(profile.podiums, 2); // rank 1 and rank 2
         assertEq(profile.claimable, 1 ether);
 
-        Arena.PlayerProfile memory bobProfile = arena.playerProfile(bob);
+        PlayerProfile memory bobProfile = arena.playerProfile(bob);
         assertEq(bobProfile.wins, 1);
         assertEq(bobProfile.podiums, 2);
         assertEq(bobProfile.leading, 0);
@@ -278,7 +279,7 @@ contract DiscoveryTest is Test {
         arena.revealHiddenVectors(id, hiddenInputs, hiddenExpected, salt);
         arena.scoreHiddenBatch(id, 0, 10);
 
-        Arena.PlayerProfile memory aliceProfile = arena.playerProfile(alice);
+        PlayerProfile memory aliceProfile = arena.playerProfile(alice);
         assertEq(aliceProfile.disqualifications, 1);
         assertEq(aliceProfile.leading, 0);
         assertEq(arena.playerProfile(bob).leading, 1);
@@ -307,7 +308,7 @@ contract DiscoveryTest is Test {
 
         vm.warp(deadline + 1 days + 1); // reveal window missed: void
         arena.finalize(id);
-        Arena.PlayerProfile memory profile = arena.playerProfile(alice);
+        PlayerProfile memory profile = arena.playerProfile(alice);
         assertEq(profile.wins, 0);
         assertEq(profile.podiums, 0);
         assertEq(profile.leading, 0);
@@ -330,7 +331,7 @@ contract DiscoveryTest is Test {
         vm.warp(block.timestamp + 1 days + 1);
         arena.finalize(settled); // no players: seed returns as claimable
 
-        Arena.CreatorProfile memory profile = arena.creatorProfile(creator);
+        CreatorProfile memory profile = arena.creatorProfile(creator);
         assertEq(profile.challenges, 4);
         assertEq(profile.seasons, 1);
         assertEq(profile.open, 1);
@@ -344,7 +345,7 @@ contract DiscoveryTest is Test {
     }
 
     function testCreatorProfileZeroForStranger() public view {
-        Arena.CreatorProfile memory profile = arena.creatorProfile(alice);
+        CreatorProfile memory profile = arena.creatorProfile(alice);
         assertEq(profile.challenges, 0);
         assertEq(profile.seasons, 0);
         assertEq(profile.open + profile.awaitingFinalization + profile.finalized + profile.cancelled, 0);

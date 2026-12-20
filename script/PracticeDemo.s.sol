@@ -3,6 +3,7 @@ pragma solidity 0.8.39;
 
 import {Script, console} from "forge-std/Script.sol";
 import {Arena} from "../src/Arena.sol";
+import {SubmissionPreview} from "../src/ArenaTypes.sol";
 import {SumArrayNaive, SumArrayOptimized} from "../src/examples/SumArray.sol";
 import {HardcodedSumSolution} from "../src/examples/HardcodedSum.sol";
 
@@ -45,7 +46,7 @@ contract PracticeDemo is Script {
             }
         }
 
-        Arena.SubmissionPreview memory preview = arena.previewSubmission(challengeId, bob, address(optimized));
+        SubmissionPreview memory preview = arena.previewSubmission(challengeId, bob, address(optimized));
         console.log("preview score", preview.score);
         console.log("preview would rank", preview.wouldRank);
         console.log("preview gap to leader", preview.gapToLeader);

@@ -3,6 +3,7 @@ pragma solidity 0.8.39;
 
 import {Test} from "forge-std/Test.sol";
 import {Arena} from "../src/Arena.sol";
+import {Submission} from "../src/ArenaTypes.sol";
 import {SumArrayNaive, SumArrayOptimized} from "../src/examples/SumArray.sol";
 import {HardcodedSumSolution} from "../src/examples/HardcodedSum.sol";
 
@@ -353,7 +354,7 @@ contract InvariantTest is Test {
         internal
         view
     {
-        Arena.Submission[] memory history = arena.getHistory(id, 0, 100);
+        Submission[] memory history = arena.getHistory(id, 0, 100);
         uint256 lowestBest = type(uint256).max;
         for (uint256 i = 0; i < players.length; ++i) {
             address player = players[i];

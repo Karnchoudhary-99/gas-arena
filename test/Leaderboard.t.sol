@@ -3,6 +3,7 @@ pragma solidity 0.8.39;
 
 import {Test} from "forge-std/Test.sol";
 import {Arena} from "../src/Arena.sol";
+import {Submission} from "../src/ArenaTypes.sol";
 import {SumArrayNaive, SumArrayOptimized} from "../src/examples/SumArray.sol";
 
 /// @notice Player registry, submission history, leaderboard and rank
@@ -97,14 +98,14 @@ contract LeaderboardTest is Test {
         (,,,,,,, uint256 submissions) = arena.getChallenge(challengeId);
         assertEq(submissions, 3);
 
-        Arena.Submission memory first = arena.getSubmission(challengeId, 0);
+        Submission memory first = arena.getSubmission(challengeId, 0);
         assertEq(first.player, alice);
         assertEq(first.solution, address(naive));
         assertEq(first.score, aliceNaive);
         assertTrue(first.personalBest);
         assertTrue(first.newLeader);
 
-        Arena.Submission memory second = arena.getSubmission(challengeId, 1);
+        Submission memory second = arena.getSubmission(challengeId, 1);
         assertEq(second.player, bob);
         assertEq(second.score, bobOptimized);
         assertEq(second.timestamp, uint64(block.timestamp));
@@ -113,7 +114,7 @@ contract LeaderboardTest is Test {
 
         // A worse resubmission is recorded honestly: neither a
         // personal best nor a new leader, and bestOf is untouched.
-        Arena.Submission memory third = arena.getSubmission(challengeId, 2);
+        Submission memory third = arena.getSubmission(challengeId, 2);
         assertEq(third.score, aliceWorse);
         assertFalse(third.personalBest);
         assertFalse(third.newLeader);
@@ -125,7 +126,7 @@ contract LeaderboardTest is Test {
         _submitAs(bob, address(naive));
         _submitAs(carol, address(optimized));
 
-        Arena.Submission[] memory page = arena.getHistory(challengeId, 1, 10);
+        Submission[] memory page = arena.getHistory(challengeId, 1, 10);
         assertEq(page.length, 2);
         assertEq(page[0].player, bob);
         assertEq(page[1].player, carol);
