@@ -22,7 +22,7 @@ contract DeployabilityTest is Test {
     }
 
     function test_librariesFitEip170() public {
-        string[8] memory libraries = [
+        string[9] memory libraries = [
             "BytecodeGate.sol:BytecodeGate",
             "VectorMeasure.sol:VectorMeasure",
             "Practice.sol:Practice",
@@ -30,7 +30,8 @@ contract DeployabilityTest is Test {
             "SeasonStandings.sol:SeasonStandings",
             "Discovery.sol:Discovery",
             "Settlement.sol:Settlement",
-            "HiddenRound.sol:HiddenRound"
+            "HiddenRound.sol:HiddenRound",
+            "Tags.sol:Tags"
         ];
         for (uint256 i = 0; i < libraries.length; ++i) {
             address deployed = deployCode(libraries[i]);
