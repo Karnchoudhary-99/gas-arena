@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.39;
+
+import {Challenge, Season} from "../ArenaTypes.sol";
+
+/// @title SeasonStandings
+/// @notice External (delegatecall) library holding Arena's season
+///   standings ordering, single-player season rank, champion
+///   check and the points table, extracted so Arena's runtime
+///   fits EIP-170 (24,576 bytes). Ordering rules are unchanged:
+///   points, then wins, then first-score registry order.
+/// @dev Full NatSpec lives on the Arena wrappers, the public API.
+library SeasonStandings {
+    /// @dev Mirrors Arena.MAX_PAGE.
+    uint256 internal constant MAX_PAGE = 100;
+
+    /// @dev Entries in the page starting at `offset`: at most
+    ///   `limit` (clamped to MAX_PAGE) and never past `total`.
+    function _pageSize(uint256 total, uint256 offset, uint256 limit) internal pure returns (uint256) {
+        if (offset >= total || limit == 0) return 0;
+        if (limit > MAX_PAGE) limit = MAX_PAGE;
+        uint256 remaining = total - offset;
+        return limit < remaining ? limit : remaining;
+    }
+
+    function seasonStandings(
+        Season storage s,
+        uint256 offset,
+        uint256 limit,
+        mapping(address => uint256) storage pointsOf,
+        mapping(address => uint256) storage winsOf
+    ) external view returns (address[] memory players, uint256[] memory points, uint256[] memory wins) {
+        uint256 total = s.players.length;
+        uint256 count = _pageSize(total, offset, limit);
+        players = new address[](count);
+        points = new uint256[](count);
+        wins = new uint256[](count);
+        if (count == 0) return (players, points, wins);
+
+        (address[] memory ranked, uint256[] memory rankedPoints, uint256[] memory rankedWins) =
+            _seasonRanked(s, pointsOf, winsOf);
+        for (uint256 i = 0; i < count; ++i) {
+            players[i] = ranked[offset + i];
+            points[i] = rankedPoints[offset + i];
+            wins[i] = rankedWins[offset + i];
+        }
+    }
+
+    function _seasonRanked(
+        Season storage s,
+        mapping(address => uint256) storage pointsOf,
+        mapping(address => uint256) storage winsOf
+    ) internal view returns (address[] memory ranked, uint256[] memory rankedPoints, uint256[] memory rankedWins) {
+        uint256 total = s.players.length;
+        ranked = new address[](total);
+        rankedPoints = new uint256[](total);
+        rankedWins = new uint256[](total);
+        uint256[] memory rankedIndex = new uint256[](total);
+        for (uint256 i = 0; i < total; ++i) {
+            address player = s.players[i];
+            ranked[i] = player;
+            rankedPoints[i] = pointsOf[player];
+            rankedWins[i] = winsOf[player];
+            rankedIndex[i] = i;
+        }
+        for (uint256 i = 1; i < total; ++i) {
+            address player = ranked[i];
+            uint256 points = rankedPoints[i];
+            uint256 wins = rankedWins[i];
+            uint256 index = rankedIndex[i];
+            uint256 j = i;
+            while (
+                j > 0
+                    && _seasonRanksBefore(
+                        points, wins, index, rankedPoints[j - 1], rankedWins[j - 1], rankedIndex[j - 1]
+                    )
+            ) {
+                ranked[j] = ranked[j - 1];
+                rankedPoints[j] = rankedPoints[j - 1];
+                rankedWins[j] = rankedWins[j - 1];
+                rankedIndex[j] = rankedIndex[j - 1];
+                --j;
+            }
+            ranked[j] = player;
+            rankedPoints[j] = points;
+            rankedWins[j] = wins;
+            rankedIndex[j] = index;
+        }
+    }
+
+    function _seasonRanksBefore(
+        uint256 pointsA,
+        uint256 winsA,
+        uint256 indexA,
+        uint256 pointsB,
+        uint256 winsB,
+        uint256 indexB
+    ) internal pure returns (bool) {
+        if (pointsA != pointsB) return pointsA > pointsB;
+        if (winsA != winsB) return winsA > winsB;
+        return indexA < indexB;
+    }
+
+    function seasonRankOf(
+        Season storage s,
+        address player,
+        mapping(address => uint256) storage pointsOf,
+        mapping(address => uint256) storage winsOf,
+        mapping(address => uint256) storage playerIndex
+    ) external view returns (uint256 rank, uint256 points, uint256 wins, uint256 gapToLeader) {
+        uint256 indexPlusOne = playerIndex[player];
+        if (indexPlusOne == 0) return (0, 0, 0, 0);
+        points = pointsOf[player];
+        wins = winsOf[player];
+        uint256 leaderPoints;
+        (rank, leaderPoints) = _seasonRankAndLeader(s, points, wins, indexPlusOne - 1, pointsOf, winsOf);
+        gapToLeader = leaderPoints - points;
+    }
+
+    function _seasonRankAndLeader(
+        Season storage s,
+        uint256 points,
+        uint256 wins,
+        uint256 index,
+        mapping(address => uint256) storage pointsOf,
+        mapping(address => uint256) storage winsOf
+    ) internal view returns (uint256 rank, uint256 leaderPoints) {
+        rank = 1;
+        leaderPoints = points;
+        for (uint256 i = 0; i < s.players.length; ++i) {
+            if (i == index) continue;
+            address other = s.players[i];
+            uint256 otherPoints = pointsOf[other];
+            if (otherPoints > leaderPoints) leaderPoints = otherPoints;
+            if (_seasonRanksBefore(otherPoints, winsOf[other], i, points, wins, index)) {
+                ++rank;
+            }
+        }
+    }
+
+    function seasonChampion(
+        Season storage s,
+        Challenge[] storage challenges,
+        mapping(address => uint256) storage pointsOf,
+        mapping(address => uint256) storage winsOf
+    ) external view returns (address champion, uint256 points, bool decided) {
+        decided = block.timestamp > s.endsAt;
+        for (uint256 i = 0; decided && i < s.challengeIds.length; ++i) {
+            if (!challenges[s.challengeIds[i]].finalized) decided = false;
+        }
+        if (s.players.length == 0) return (address(0), 0, decided);
+        (address[] memory ranked, uint256[] memory rankedPoints,) = _seasonRanked(s, pointsOf, winsOf);
+        return (ranked[0], rankedPoints[0], decided);
+    }
+
+    function pointsForRank(uint256 rank) public pure returns (uint256) {
+        if (rank == 1) return 25;
+        if (rank == 2) return 18;
+        if (rank == 3) return 15;
+        if (rank == 4) return 12;
+        if (rank == 5) return 10;
+        if (rank == 6) return 8;
+        if (rank == 7) return 6;
+        if (rank == 8) return 4;
+        if (rank == 9) return 2;
+        if (rank == 10) return 1;
+        return 0;
+    }
+}

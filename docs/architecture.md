@@ -1,0 +1,68 @@
+# Architecture: Arena + linked libraries
+
+`Arena` is the only stateful contract and the whole public API:
+every function, event and error a client uses lives on it, with the
+same ABI it had as a single contract. Feature clusters behind that
+API live in external libraries under `src/libraries/`, reached by
+`delegatecall`, so they execute against Arena's storage, see the
+original `msg.sender`/`msg.value`, and emit events from Arena's
+address.
+
+## Why: EIP-170
+
+As one contract, Arena's runtime reached **31,250 bytes** — past
+EIP-170's 24,576-byte contract-size limit, so it could not deploy
+to a real EVM chain at all. The test suite stayed green throughout:
+Foundry's test EVM does not enforce EIP-170 on `new Arena()`.
+Lowering `optimizer_runs` barely helped (30,932 at 1 run) and
+`via_ir` hit stack-too-deep, so the fix is structural: move whole
+feature clusters behind single library entry points. (Extracting
+small helpers does not work — each delegatecall stub plus ABI
+encode/decode at every call site eats the saving.)
+
+After the split Arena is **23,158 bytes** (1,418 bytes of margin),
+and every library is far under the limit:
+
+| Contract | Runtime (B) | Holds |
+| --- | ---: | --- |
+| Arena | 23,158 | State, creation, submit, claim, season admin, wrappers |
+| BytecodeGate | 1,401 | Minimal-proxy + forbidden-opcode gate, `inspectSolution` |
+| VectorMeasure | 969 | The measured `staticcall` behind every score |
+| Practice | 3,132 | `practiceScore`, `practiceBreakdown`, `previewSubmission` |
+| Ranking | 2,962 | Leaderboard order, ranked list, `rankOf` |
+| SeasonStandings | 3,512 | Season standings/rank/champion, points table |
+| Discovery | 3,033 | Player/creator profiles, recent/open feeds |
+| Settlement | 4,277 | Prize info, cancellation, finalize/void, season points |
+| HiddenRound | 4,813 | Hidden-round enable/reveal/status/scoring |
+
+Shared structs (`Challenge`, `Season`, `Submission`, profiles,
+preview) are file-level types in `src/ArenaTypes.sol` so libraries
+can take `Challenge storage` parameters without circular imports.
+They encode as exactly the tuples they did nested inside Arena;
+the public ABI is unchanged (verified entry-for-entry).
+
+## Rules the split keeps
+
+- **One implementation per rule.** The leaderboard view, prize
+  finalization and profiles all read ordering from `Ranking`;
+  submit, practice and hidden scoring all measure through
+  `VectorMeasure` and gate through `BytecodeGate`. A practice
+  score is still the score submit records: the gas snapshot is
+  taken inside `VectorMeasure`, around the solution call only.
+- **Errors and events keep their identity.** Libraries define
+  errors/events with the same signatures as Arena's, so selectors
+  and topics match, and delegatecall makes the emitting address
+  Arena. Callers cannot tell which side of the split reverted.
+- **Constants are mirrored, not shared.** Libraries carry internal
+  copies of the Arena constants they need (`MAX_PAGE`,
+  `PRACTICE_*`, …), each marked as a mirror. Changing a bound in
+  Arena means changing its mirrors — grep the constant name.
+- **Size is guarded.** `test/Deployability.t.sol` asserts Arena
+  and every library fit EIP-170, and CI runs
+  `forge build --sizes`, which fails on any oversized contract.
+  A new feature that pushes Arena back over the limit fails
+  loudly instead of silently undeploying the arena again; the
+  remedy is another cluster extraction, not optimizer tuning.
+
+Deployment and library linking are covered in
+[deploy.md](deploy.md).

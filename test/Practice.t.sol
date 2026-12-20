@@ -3,6 +3,7 @@ pragma solidity 0.8.39;
 
 import {Test} from "forge-std/Test.sol";
 import {Arena} from "../src/Arena.sol";
+import {SubmissionPreview} from "../src/ArenaTypes.sol";
 import {ISolution} from "../src/ISolution.sol";
 import {SumArrayNaive, SumArrayOptimized} from "../src/examples/SumArray.sol";
 
@@ -233,7 +234,7 @@ contract PracticeTest is Test {
     }
 
     function testPreviewOnEmptyBoardLeads() public view {
-        Arena.SubmissionPreview memory preview = arena.previewSubmission(challengeId, alice, address(optimized));
+        SubmissionPreview memory preview = arena.previewSubmission(challengeId, alice, address(optimized));
         assertTrue(preview.passes);
         assertTrue(preview.submittable);
         assertEq(preview.entryFeeDue, 0);
@@ -246,7 +247,7 @@ contract PracticeTest is Test {
     function testPreviewBehindLeaderShowsGap() public {
         vm.prank(alice);
         uint256 aliceScore = arena.submit(challengeId, address(optimized));
-        Arena.SubmissionPreview memory preview = arena.previewSubmission(challengeId, bob, address(naive));
+        SubmissionPreview memory preview = arena.previewSubmission(challengeId, bob, address(naive));
         assertTrue(preview.passes);
         assertEq(preview.wouldRank, 2);
         assertEq(preview.gapToLeader, preview.score - aliceScore);
@@ -264,7 +265,7 @@ contract PracticeTest is Test {
         vm.prank(alice);
         arena.submit(challengeId, address(optimized));
         // Same code, same score: alice reached it first.
-        Arena.SubmissionPreview memory preview = arena.previewSubmission(challengeId, bob, address(optimized));
+        SubmissionPreview memory preview = arena.previewSubmission(challengeId, bob, address(optimized));
         assertEq(preview.wouldRank, 2);
         assertEq(preview.gapToLeader, 0);
         assertFalse(preview.wouldLead);
@@ -277,7 +278,7 @@ contract PracticeTest is Test {
     function testPreviewNonImprovingKeepsCurrentRank() public {
         vm.prank(alice);
         arena.submit(challengeId, address(optimized));
-        Arena.SubmissionPreview memory preview = arena.previewSubmission(challengeId, alice, address(naive));
+        SubmissionPreview memory preview = arena.previewSubmission(challengeId, alice, address(naive));
         assertTrue(preview.passes);
         assertFalse(preview.personalBest);
         assertEq(preview.wouldRank, 1);
@@ -299,7 +300,7 @@ contract PracticeTest is Test {
         // Wrong returns 6, which passes this one-vector challenge;
         // use a reverting solution for the failure preview.
         PracticeReverting reverting = new PracticeReverting();
-        Arena.SubmissionPreview memory preview = arena.previewSubmission(paidId, alice, address(reverting));
+        SubmissionPreview memory preview = arena.previewSubmission(paidId, alice, address(reverting));
         assertFalse(preview.passes);
         assertEq(preview.failure, arena.PRACTICE_VECTOR_FAILED());
         assertTrue(preview.submittable);
@@ -316,7 +317,7 @@ contract PracticeTest is Test {
 
     function testPreviewClosedChallengeNotSubmittable() public {
         vm.warp(block.timestamp + 2 days);
-        Arena.SubmissionPreview memory preview = arena.previewSubmission(challengeId, alice, address(optimized));
+        SubmissionPreview memory preview = arena.previewSubmission(challengeId, alice, address(optimized));
         assertTrue(preview.passes);
         assertFalse(preview.submittable);
         assertEq(preview.wouldRank, 0);

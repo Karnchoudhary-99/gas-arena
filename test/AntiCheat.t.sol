@@ -3,6 +3,7 @@ pragma solidity 0.8.39;
 
 import {Test} from "forge-std/Test.sol";
 import {Arena} from "../src/Arena.sol";
+import {Submission} from "../src/ArenaTypes.sol";
 import {SumArrayOptimized} from "../src/examples/SumArray.sol";
 
 /// @notice Anti-cheat depth: solution bytecode is size-capped,
@@ -164,7 +165,7 @@ contract AntiCheatTest is Test {
         address solution = _etch(RETURNS_SIX);
         vm.prank(alice);
         arena.submit(challengeId, solution);
-        Arena.Submission memory entry = arena.getSubmission(challengeId, 0);
+        Submission memory entry = arena.getSubmission(challengeId, 0);
         assertEq(entry.solution, solution);
         assertEq(entry.codeHash, solution.codehash);
         assertEq(entry.codeHash, keccak256(RETURNS_SIX));

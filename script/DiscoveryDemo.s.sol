@@ -3,6 +3,7 @@ pragma solidity 0.8.39;
 
 import {Script, console} from "forge-std/Script.sol";
 import {Arena} from "../src/Arena.sol";
+import {CreatorProfile, PlayerProfile} from "../src/ArenaTypes.sol";
 import {SumArrayNaive, SumArrayOptimized} from "../src/examples/SumArray.sol";
 
 /// @notice Discovery walkthrough: two creators publish challenges
@@ -59,12 +60,12 @@ contract DiscoveryDemo is Script {
         require(arena.playerChallengeCount(alice) == 2, "improvement is not a re-entry");
         require(arena.submissionsOf(alice) == 3, "every scored submission counts");
 
-        Arena.PlayerProfile memory aliceProfile = arena.playerProfile(alice);
+        PlayerProfile memory aliceProfile = arena.playerProfile(alice);
         console.log("alice leading", aliceProfile.leading);
         console.log("alice wins", aliceProfile.wins);
         require(aliceProfile.leading == 2, "alice leads both she entered");
 
-        Arena.CreatorProfile memory creatorProfile = arena.creatorProfile(creator);
+        CreatorProfile memory creatorProfile = arena.creatorProfile(creator);
         console.log("creator open", creatorProfile.open);
         console.log("creator contributed (wei)", creatorProfile.totalContributed);
         require(creatorProfile.challenges == 2 && creatorProfile.open == 2, "creator partition");
