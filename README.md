@@ -83,6 +83,14 @@ state itself, so nobody has to trust a scoreboard server.
       gas benchmark suite with regression bounds and a committed
       `.gas-snapshot` CI gate — see
       [docs/benchmarks.md](docs/benchmarks.md)
+- [x] Challenge tags: up to five canonical topic slugs per
+      challenge, set once by the creator before anyone enters
+      and immutable afterwards, with a per-tag archive and an
+      open-by-tag feed soonest-deadline first — browse "arrays"
+      from chain state alone, seeded examples included; season
+      admin and prize top-ups moved into their libraries to
+      keep Arena inside EIP-170 (24,148 B) — see
+      [docs/tags.md](docs/tags.md)
 - [ ] Self-review checklist + public flip
 
 ## How scoring works
@@ -205,6 +213,17 @@ never counts) and `creatorProfile` partitions a creator's
 challenges by lifecycle. See [docs/discovery.md](docs/discovery.md)
 for the full spec.
 
+## Tags
+
+A creator labels a challenge with up to five canonical topic
+slugs (`arrays`, `bit-tricks`) — set once, before anyone enters,
+immutable afterwards, one spelling per tag (`Arrays` is invalid,
+never folded). `challengesByTag` pages the topic archive in
+tagging order and `openChallengesByTag` the playable subset
+soonest-deadline first, so "arrays, closing soonest" renders
+from state alone. See [docs/tags.md](docs/tags.md) for the slug
+rules and the set-once fence.
+
 ## Try it
 
 ```bash
@@ -216,6 +235,7 @@ forge script script/ExamplesDemo.s.sol  # seeded challenges: 66%, 95% and 79% sa
 forge script script/CancelDemo.s.sol    # cancel before entries: refunds pulled, entry fence
 forge script script/PracticeDemo.s.sol  # dry-run, breakdown, preview, then submit exact
 forge script script/DiscoveryDemo.s.sol  # feeds, indexes and profiles from state alone
+forge script script/TagsDemo.s.sol  # topic archive and open-by-tag feed
 ```
 
 ## Benchmarks

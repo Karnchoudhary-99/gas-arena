@@ -10,6 +10,7 @@ import {SeasonStandings} from "./libraries/SeasonStandings.sol";
 import {Discovery} from "./libraries/Discovery.sol";
 import {Settlement} from "./libraries/Settlement.sol";
 import {HiddenRound} from "./libraries/HiddenRound.sol";
+import {Tags} from "./libraries/Tags.sol";
 import {Challenge, Season, Submission, PlayerProfile, CreatorProfile, SubmissionPreview} from "./ArenaTypes.sol";
 
 /// @title Arena
@@ -86,6 +87,10 @@ contract Arena {
     uint8 public constant PRACTICE_VECTOR_FAILED = 5;
     uint8 public constant PRACTICE_WRONG_ANSWER = 6;
     uint8 public constant PRACTICE_RETURN_TOO_LARGE = 7;
+    /// @notice Most tags one challenge may carry. Tags are a
+    ///   discovery label, not a description; the bound keeps the
+    ///   per-tag index append in {setChallengeTags} cheap.
+    uint256 public constant MAX_TAGS = 5;
 
     Challenge[] private _challenges;
     Season[] private _seasons;
@@ -169,6 +174,12 @@ contract Arena {
     ///   per-challenge history rule.
     mapping(address player => uint256 submissions) public submissionsOf;
 
+    /// @dev Per-tag challenge index, keyed by keccak256 of the
+    ///   canonical tag slug, in tagging order. Append-only like the
+    ///   other discovery indexes: tags are set once and never
+    ///   edited, so an id once indexed under a tag stays true.
+    mapping(bytes32 tagKey => uint256[] challengeIds) private _challengesByTag;
+
     /// @dev Reentrancy mutex for {claimPrize}, the arena's only
     ///   outbound transfer. Claimable is also zeroed before paying,
     ///   so the guard is defence in depth, not the only line.
@@ -191,6 +202,7 @@ contract Arena {
     event HiddenScored(uint256 indexed challengeId, address indexed player, uint256 hiddenScore, uint256 finalScore);
     event HiddenDisqualified(uint256 indexed challengeId, address indexed player, uint8 reason, uint256 vector);
     event HiddenRoundVoided(uint256 indexed challengeId, uint256 bond, uint256 players);
+    event ChallengeTagged(uint256 indexed challengeId, string[] tags);
     event SubmissionScored(
         uint256 indexed challengeId,
         address indexed player,
@@ -252,6 +264,11 @@ contract Arena {
     error HiddenScoringIncomplete(uint256 challengeId, uint256 scored, uint256 players);
     error PlayerNotScored(uint256 challengeId, address player);
     error AlreadyHiddenScored(uint256 challengeId, address player);
+    error NoTags();
+    error TooManyTags();
+    error InvalidTag(uint256 index);
+    error DuplicateTag(uint256 index);
+    error TagsAlreadySet(uint256 challengeId);
 
     /// @notice True when `solution` is an EIP-1167 minimal proxy:
     ///   45 bytes of forwarding code around a 20-byte implementation
@@ -411,7 +428,9 @@ contract Arena {
         c.deadline = deadline;
         c.entryFee = entryFee;
         c.prizePool = seedPool;
-        if (seedPool > 0) _recordContribution(challengeId, c, msg.sender, seedPool);
+        if (seedPool > 0) {
+            Settlement.recordContribution(challengeId, c, msg.sender, seedPool, contributionOf[challengeId]);
+        }
         for (uint256 i = 0; i < prizeSharesBps.length; ++i) {
             c.prizeSharesBps.push(prizeSharesBps[i]);
         }
@@ -470,7 +489,7 @@ contract Arena {
             // First score in this season: join its player registry,
             // so standings include everyone who showed up — even a
             // player who never reaches the points ranks.
-            _registerSeasonPlayer(c.seasonId, msg.sender);
+            SeasonStandings.registerSeasonPlayer(_seasons[c.seasonId], _seasonPlayerIndex[c.seasonId], msg.sender);
         }
         bool personalBest = previousBest == 0 || score < previousBest;
         if (personalBest) {
@@ -743,34 +762,12 @@ contract Arena {
         return c.hiddenRevealed && c.hiddenScoredCount == c.players.length;
     }
 
-    /// @dev Record a pool contribution, registering first-time
-    ///   contributors so cancellation can refund them. The cap is
-    ///   on distinct contributors, not top-ups: a known sponsor
-    ///   may always add more, a new one past {MAX_SPONSORS} may
-    ///   not join (their money would make the cancellation refund
-    ///   loop unbounded).
-    function _recordContribution(uint256 challengeId, Challenge storage c, address contributor, uint256 amount)
-        internal
-    {
-        if (contributionOf[challengeId][contributor] == 0) {
-            if (c.sponsors.length >= MAX_SPONSORS) revert TooManySponsors(challengeId);
-            c.sponsors.push(contributor);
-        }
-        contributionOf[challengeId][contributor] += amount;
-    }
-
     /// @notice Sponsor top-up: anyone may add to a challenge's prize
     ///   pool while it is still open. The pool freezes at the
     ///   deadline so the split finalization computes is the split
     ///   players competed for.
     function addPrize(uint256 challengeId) external payable {
-        Challenge storage c = _challenge(challengeId);
-        if (msg.value == 0) revert ZeroPrize();
-        if (c.cancelled) revert ChallengeIsCancelled(challengeId);
-        if (block.timestamp > c.deadline || c.finalized) revert PrizeClosed(challengeId);
-        _recordContribution(challengeId, c, msg.sender, msg.value);
-        c.prizePool += msg.value;
-        emit PrizeAdded(challengeId, msg.sender, msg.value, c.prizePool);
+        Settlement.addPrize(challengeId, _challenge(challengeId), contributionOf[challengeId]);
     }
 
     /// @notice Prize state of a challenge. `sharesBps` is the
@@ -885,18 +882,7 @@ contract Arena {
     ///   must have deadlines at or before it.
     /// @return seasonId The new season's id (sequential from 0).
     function createSeason(string calldata title, uint256 endsAt) external returns (uint256 seasonId) {
-        uint256 titleBytes = bytes(title).length;
-        if (titleBytes == 0) revert EmptyTitle();
-        if (titleBytes > MAX_TITLE_BYTES) revert TitleTooLong();
-        if (endsAt <= block.timestamp) revert SeasonEndInPast();
-
-        seasonId = _seasons.length;
-        Season storage s = _seasons.push();
-        s.creator = msg.sender;
-        s.title = title;
-        s.endsAt = endsAt;
-        _creatorSeasons[msg.sender].push(seasonId);
-        emit SeasonCreated(seasonId, s.creator, s.title, s.endsAt);
+        return SeasonStandings.createSeason(_seasons, _creatorSeasons, msg.sender, title, endsAt);
     }
 
     /// @notice Number of seasons ever created.
@@ -925,24 +911,7 @@ contract Arena {
     ///   so the series always settles before the season ends. A
     ///   challenge belongs to at most one season, forever.
     function attachToSeason(uint256 seasonId, uint256 challengeId) external {
-        Season storage s = _season(seasonId);
-        Challenge storage c = _challenge(challengeId);
-        if (msg.sender != s.creator) revert NotSeasonCreator(seasonId);
-        if (msg.sender != c.creator) revert NotChallengeCreator(challengeId);
-        if (block.timestamp > s.endsAt) revert SeasonEnded(seasonId);
-        if (c.cancelled) revert ChallengeIsCancelled(challengeId);
-        if (c.inSeason) revert ChallengeAlreadyInSeason(challengeId);
-        if (c.submissions > 0) revert ChallengeHasSubmissions(challengeId);
-        // A hidden round settles at its reveal deadline, not the
-        // submission deadline, so that is what must fit the season.
-        uint256 settlesBy = c.hiddenCommitment != bytes32(0) ? c.revealDeadline : c.deadline;
-        if (settlesBy > s.endsAt) revert DeadlineAfterSeasonEnd(challengeId);
-        if (s.challengeIds.length >= MAX_SEASON_CHALLENGES) revert SeasonFull(seasonId);
-
-        c.inSeason = true;
-        c.seasonId = seasonId;
-        s.challengeIds.push(challengeId);
-        emit ChallengeAttachedToSeason(seasonId, challengeId);
+        SeasonStandings.attachToSeason(_season(seasonId), _challenge(challengeId), seasonId, challengeId, msg.sender);
     }
 
     /// @notice Championship points for a finishing rank in a season
@@ -954,18 +923,6 @@ contract Arena {
     ///   Rank 0 (never scored) earns nothing.
     function pointsForRank(uint256 rank) public pure returns (uint256) {
         return SeasonStandings.pointsForRank(rank);
-    }
-
-    /// @dev Add a player to a season's registry on their first
-    ///   scored submission in any of its challenges. Later scores
-    ///   (same or another challenge) find the index already set and
-    ///   keep the original position — registry order is the final
-    ///   standings tie-break, so it must never move.
-    function _registerSeasonPlayer(uint256 seasonId, address player) internal {
-        if (_seasonPlayerIndex[seasonId][player] != 0) return;
-        Season storage s = _seasons[seasonId];
-        s.players.push(player);
-        _seasonPlayerIndex[seasonId][player] = s.players.length; // 1-based
     }
 
     /// @notice How many distinct players have scored in a season.
@@ -1332,6 +1289,76 @@ contract Arena {
         returns (uint256[] memory page, uint256 totalOpen)
     {
         return Discovery.openChallenges(_challenges, offset, limit);
+    }
+
+    /// @notice True when `tag` is a canonical tag slug: 2-24 bytes
+    ///   of lowercase letters, digits and single interior hyphens,
+    ///   starting and ending with a letter or digit. Clients check
+    ///   here before {setChallengeTags}; uppercase is invalid
+    ///   rather than folded, so one tag has exactly one spelling
+    ///   and the index never fragments across variants.
+    function isValidTag(string calldata tag) external pure returns (bool) {
+        return Tags.isValidTag(tag);
+    }
+
+    /// @notice Label a challenge with up to {MAX_TAGS} canonical
+    ///   tags ("arrays", "bit-tricks") so players can browse by
+    ///   topic from chain state alone. Creator only, set exactly
+    ///   once, and only while the challenge is still untouched:
+    ///   before the first scored submission and before the
+    ///   deadline, never on a cancelled challenge. Tags are
+    ///   immutable afterwards — a challenge cannot be relabelled
+    ///   once players have entered under the original labels, the
+    ///   same fence season attachment and hidden rounds use.
+    function setChallengeTags(uint256 challengeId, string[] calldata tags) external {
+        Tags.setTags(_challenge(challengeId), challengeId, msg.sender, tags, _challengesByTag);
+    }
+
+    /// @notice A challenge's tags in the order the creator set
+    ///   them; empty for an untagged challenge.
+    function getChallengeTags(uint256 challengeId) external view returns (string[] memory) {
+        return _challenge(challengeId).tags;
+    }
+
+    /// @notice True when a challenge carries exactly `tag`. An
+    ///   invalid or unknown tag is simply absent, never a revert.
+    function hasTag(uint256 challengeId, string calldata tag) external view returns (bool) {
+        return Tags.hasTag(_challenge(challengeId), tag);
+    }
+
+    /// @notice How many challenges carry `tag`. An invalid or
+    ///   unknown tag counts zero — it was never indexable, so it
+    ///   was never indexed.
+    function tagChallengeCount(string calldata tag) external view returns (uint256) {
+        return _challengesByTag[keccak256(bytes(tag))].length;
+    }
+
+    /// @notice Challenges carrying `tag`, in tagging order, paged
+    ///   like {getPlayers}, with the tag's total for "page 1 of
+    ///   N". Every lifecycle state is included — this is the
+    ///   topic archive; {openChallengesByTag} is the playable
+    ///   subset. Unknown tags page empty with total zero.
+    function challengesByTag(string calldata tag, uint256 offset, uint256 limit)
+        external
+        view
+        returns (uint256[] memory page, uint256 total)
+    {
+        uint256[] storage ids = _challengesByTag[keccak256(bytes(tag))];
+        return (_pageIds(ids, offset, limit), ids.length);
+    }
+
+    /// @notice Open challenges carrying `tag`, soonest deadline
+    ///   first (ties keep tagging order), paged, with the total
+    ///   open count. Open means exactly what {submit} accepts —
+    ///   the {openChallenges} rule narrowed to one tag, so a
+    ///   client can render "arrays, closing soonest" from state
+    ///   alone and the scan is bounded by the tag's popularity.
+    function openChallengesByTag(string calldata tag, uint256 offset, uint256 limit)
+        external
+        view
+        returns (uint256[] memory page, uint256 totalOpen)
+    {
+        return Tags.openChallengesByTag(_challengesByTag[keccak256(bytes(tag))], _challenges, offset, limit);
     }
 
     /// @dev One page of a stored id list.

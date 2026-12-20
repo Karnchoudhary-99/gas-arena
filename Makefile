@@ -29,6 +29,7 @@ demo:
 	forge script script/CancelDemo.s.sol
 	forge script script/PracticeDemo.s.sol
 	forge script script/DiscoveryDemo.s.sol
+	forge script script/TagsDemo.s.sol
 
 # Needs anvil running on :8545 (see docs/deploy.md).
 deploy-local:

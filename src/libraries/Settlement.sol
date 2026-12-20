@@ -7,7 +7,8 @@ import {SeasonStandings} from "./SeasonStandings.sol";
 
 /// @title Settlement
 /// @notice External (delegatecall) library holding Arena's prize
-///   settlement: prize info, cancellation refunds, finalization
+///   pool and settlement: contribution recording, sponsor
+///   top-ups, prize info, cancellation refunds, finalization
 ///   (including the hidden-round void) and season-points awards.
 ///   Extracted so Arena's runtime fits EIP-170 (24,576 bytes).
 ///   Delegatecall preserves msg.sender, so creator checks here
@@ -19,6 +20,8 @@ import {SeasonStandings} from "./SeasonStandings.sol";
 library Settlement {
     /// @dev Mirrors Arena.MAX_POINTS_RANK.
     uint256 internal constant MAX_POINTS_RANK = 10;
+    /// @dev Mirrors Arena.MAX_SPONSORS.
+    uint256 internal constant MAX_SPONSORS = 64;
 
     event ChallengeFinalized(uint256 indexed challengeId, uint256 prizePool, uint256 paidRanks);
     event ChallengeCancelled(uint256 indexed challengeId, uint256 refundedPool, uint256 refundedBond);
@@ -26,6 +29,7 @@ library Settlement {
         uint256 indexed seasonId, uint256 indexed challengeId, address indexed player, uint256 rank, uint256 points
     );
     event HiddenRoundVoided(uint256 indexed challengeId, uint256 bond, uint256 players);
+    event PrizeAdded(uint256 indexed challengeId, address indexed sponsor, uint256 amount, uint256 prizePool);
 
     error ChallengeClosed(uint256 challengeId);
     error ChallengeNotEnded(uint256 challengeId);
@@ -35,6 +39,54 @@ library Settlement {
     error ChallengeHasSubmissions(uint256 challengeId);
     error HiddenNotRevealed(uint256 challengeId);
     error HiddenScoringIncomplete(uint256 challengeId, uint256 scored, uint256 players);
+    error ZeroPrize();
+    error PrizeClosed(uint256 challengeId);
+    error TooManySponsors(uint256 challengeId);
+
+    /// @notice Record a pool contribution, registering first-time
+    ///   contributors so cancellation can refund them. The cap is
+    ///   on distinct contributors, not top-ups: a known sponsor
+    ///   may always add more, a new one past MAX_SPONSORS may not
+    ///   join (their money would make the cancellation refund
+    ///   loop unbounded).
+    function recordContribution(
+        uint256 challengeId,
+        Challenge storage c,
+        address contributor,
+        uint256 amount,
+        mapping(address => uint256) storage contribution
+    ) external {
+        _recordContribution(challengeId, c, contributor, amount, contribution);
+    }
+
+    function _recordContribution(
+        uint256 challengeId,
+        Challenge storage c,
+        address contributor,
+        uint256 amount,
+        mapping(address => uint256) storage contribution
+    ) internal {
+        if (contribution[contributor] == 0) {
+            if (c.sponsors.length >= MAX_SPONSORS) revert TooManySponsors(challengeId);
+            c.sponsors.push(contributor);
+        }
+        contribution[contributor] += amount;
+    }
+
+    /// @notice Sponsor top-up behind Arena.addPrize: anyone may
+    ///   add to the pool while the challenge is open; it freezes
+    ///   at the deadline so the split finalization computes is
+    ///   the split players competed for.
+    function addPrize(uint256 challengeId, Challenge storage c, mapping(address => uint256) storage contribution)
+        external
+    {
+        if (msg.value == 0) revert ZeroPrize();
+        if (c.cancelled) revert ChallengeIsCancelled(challengeId);
+        if (block.timestamp > c.deadline || c.finalized) revert PrizeClosed(challengeId);
+        _recordContribution(challengeId, c, msg.sender, msg.value, contribution);
+        c.prizePool += msg.value;
+        emit PrizeAdded(challengeId, msg.sender, msg.value, c.prizePool);
+    }
 
     function getPrizeInfo(Challenge storage c)
         external

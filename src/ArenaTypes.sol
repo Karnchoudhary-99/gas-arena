@@ -88,6 +88,11 @@ struct Challenge {
     /// @notice Players whose best solution has been re-scored
     ///   (or disqualified) on the hidden vectors.
     uint256 hiddenScoredCount;
+    /// @notice Canonical tag slugs set once by the creator before
+    ///   anyone enters (see {Arena-setChallengeTags}); empty means
+    ///   untagged. Immutable once set, so the per-tag discovery
+    ///   index built from them never needs removal or rewriting.
+    string[] tags;
 }
 
 /// @notice A season: a creator's series of challenges whose

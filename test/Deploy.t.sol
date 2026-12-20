@@ -30,6 +30,16 @@ contract DeployTest is Test {
         (, string memory sortTitle,,,,,,) = arena.getChallenge(sortId);
         assertEq(sortTitle, "Sort eight numbers");
 
+        // Seeded challenges are tagged for topic discovery.
+        assertTrue(arena.hasTag(sumId, "arrays"));
+        assertTrue(arena.hasTag(sumId, "calldata"));
+        assertTrue(arena.hasTag(popId, "bit-tricks"));
+        assertTrue(arena.hasTag(sortId, "sorting"));
+        assertEq(arena.tagChallengeCount("arrays"), 2, "SumArray and SortEight share the arrays feed");
+        (uint256[] memory arraysFeed, uint256 arraysTotal) = arena.openChallengesByTag("arrays", 0, 10);
+        assertEq(arraysTotal, 2);
+        assertEq(arraysFeed.length, 2);
+
         // Seeded challenges are free and immediately playable.
         (uint256 entryFee, uint256 pool,,) = arena.getPrizeInfo(sumId);
         assertEq(entryFee, 0);

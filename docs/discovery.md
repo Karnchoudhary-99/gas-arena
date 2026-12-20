@@ -76,3 +76,7 @@ should page the indexes rather than aggregate blindly. Nothing here
 changes scoring, prizes or settlement — discovery only reads the
 state the rest of the arena already maintains, plus the three
 indexes above.
+
+Topic browsing lives in [tags.md](tags.md): creator-set canonical
+slugs, a per-tag archive and an open-by-tag feed, built on the
+same append-only index discipline as the indexes above.

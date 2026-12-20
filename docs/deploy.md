@@ -12,8 +12,9 @@ runtime fits EIP-170. You do not deploy or link them by hand:
 Foundry detects the link references, deploys each library first
 (via CREATE2, so addresses are deterministic per bytecode), links
 Arena against them, and records every deployment in the broadcast
-file. A broadcast therefore sends nine creation transactions —
-eight libraries, then Arena — before the seeding calls. The same
+file. A broadcast therefore sends ten creation transactions —
+nine libraries, then Arena — before the seeding calls (season,
+challenges, season attachment and challenge tags). The same
 automatic linking applies in tests and demo simulations.
 
 ## Local walkthrough (anvil)
@@ -33,7 +34,7 @@ chain state matches what it claimed:
 
 ```bash
 ARENA=<printed address>
-cast call $ARENA "challengeCount()(uint256)" --rpc-url http://127.0.0.1:8545   # 2
+cast call $ARENA "challengeCount()(uint256)" --rpc-url http://127.0.0.1:8545   # 3
 cast call $ARENA "seasonCount()(uint256)"    --rpc-url http://127.0.0.1:8545   # 1
 cast call $ARENA "getChallenge(uint256)(address,string,uint256,uint256,uint256,address,uint256,uint256)" 1 \
   --rpc-url http://127.0.0.1:8545   # "Count the set bits", 6 vectors
@@ -92,13 +93,15 @@ forge verify-contract $ARENA src/Arena.sol:Arena \
   --libraries src/libraries/SeasonStandings.sol:SeasonStandings:$SEASON_STANDINGS \
   --libraries src/libraries/Discovery.sol:Discovery:$DISCOVERY \
   --libraries src/libraries/Settlement.sol:Settlement:$SETTLEMENT \
-  --libraries src/libraries/HiddenRound.sol:HiddenRound:$HIDDEN_ROUND
+  --libraries src/libraries/HiddenRound.sol:HiddenRound:$HIDDEN_ROUND \
+  --libraries src/libraries/Tags.sol:Tags:$TAGS
 ```
 
 Verify each library the same way (`forge verify-contract
 $RANKING src/libraries/Ranking.sol:Ranking ...`, noting Practice,
 Discovery, Settlement and HiddenRound themselves link against other
-libraries in the set, so they take `--libraries` flags too).
+libraries in the set, so they take `--libraries` flags too; Tags
+links against none).
 
 Compiler settings are pinned in `foundry.toml` (solc 0.8.39,
 optimizer 200 runs), so verification needs no extra flags and gas
