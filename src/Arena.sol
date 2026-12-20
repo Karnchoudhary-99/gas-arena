@@ -3,6 +3,7 @@ pragma solidity 0.8.39;
 
 import {ISolution} from "./ISolution.sol";
 import {BytecodeGate} from "./libraries/BytecodeGate.sol";
+import {VectorMeasure} from "./libraries/VectorMeasure.sol";
 import {Challenge, Season, Submission, PlayerProfile, CreatorProfile, SubmissionPreview} from "./ArenaTypes.sol";
 
 /// @title Arena
@@ -445,7 +446,7 @@ contract Arena {
 
         uint256 vectors = c.inputs.length;
         for (uint256 i = 0; i < vectors; ++i) {
-            score += _runVector(c, solution, i);
+            score += VectorMeasure.runVector(c, solution, i);
         }
 
         if (msg.value > 0) c.prizePool += msg.value;
@@ -539,10 +540,10 @@ contract Arena {
         uint256 vectors = c.inputs.length;
         for (uint256 i = 0; i < vectors; ++i) {
             (uint8 status, uint256 used) =
-                _measureVector(solution, c.inputs[i], c.expectedReturnHashes[i], c.gasCapPerVector);
+                VectorMeasure.measureVector(solution, c.inputs[i], c.expectedReturnHashes[i], c.gasCapPerVector);
             score += used;
             if (status != 0) {
-                // _measureVector: 1 failed, 2 wrong, 3 too large.
+                // measureVector: 1 failed, 2 wrong, 3 too large.
                 return (false, score, i, PRACTICE_VECTOR_FAILED + status - 1);
             }
         }
@@ -580,7 +581,7 @@ contract Arena {
         failure = PRACTICE_OK;
         for (uint256 i = 0; i < vectors; ++i) {
             (uint8 status, uint256 used) =
-                _measureVector(solution, c.inputs[i], c.expectedReturnHashes[i], c.gasCapPerVector);
+                VectorMeasure.measureVector(solution, c.inputs[i], c.expectedReturnHashes[i], c.gasCapPerVector);
             gasUsed[i] = used;
             if (status != 0) {
                 vectorFailures[i] = PRACTICE_VECTOR_FAILED + status - 1;
@@ -848,8 +849,9 @@ contract Arena {
         }
         uint256 hiddenScore = 0;
         for (uint256 i = 0; i < c.hiddenInputs.length; ++i) {
-            (uint8 status, uint256 used) =
-                _measureVector(solution, c.hiddenInputs[i], c.hiddenExpectedReturnHashes[i], c.gasCapPerVector);
+            (uint8 status, uint256 used) = VectorMeasure.measureVector(
+                solution, c.hiddenInputs[i], c.hiddenExpectedReturnHashes[i], c.gasCapPerVector
+            );
             if (status != 0) {
                 disqualifiedOf[challengeId][player] = true;
                 emit HiddenDisqualified(challengeId, player, DQ_VECTOR_FAILED, i);
@@ -1423,71 +1425,6 @@ contract Arena {
         for (uint256 i = 0; i < count; ++i) {
             page[i] = ids[offset + i];
         }
-    }
-
-    /// @dev One measured `staticcall` against the public vectors,
-    ///   reverting with the specific failure. Submission scoring is
-    ///   all-or-nothing, so any vector failure kills the submission.
-    function _runVector(Challenge storage c, address solution, uint256 vector) internal view returns (uint256 used) {
-        uint8 status;
-        (status, used) = _measureVector(solution, c.inputs[vector], c.expectedReturnHashes[vector], c.gasCapPerVector);
-        if (status == 3) revert ReturnTooLarge(vector);
-        if (status == 1) revert VectorFailed(vector);
-        if (status == 2) revert WrongAnswer(vector);
-    }
-
-    /// @dev The measured call itself, reporting instead of
-    ///   reverting: status 0 = correct, 1 = call failed (revert or
-    ///   out of gas under the cap), 2 = wrong answer, 3 = returndata
-    ///   over {MAX_RETURN_BYTES}. Hidden scoring needs the report
-    ///   form — a hidden failure disqualifies one player, it must
-    ///   not revert the scoring transaction. The returndata size
-    ///   is checked before copying so a solution returning
-    ///   megabytes cannot make the arena pay unbounded copy gas
-    ///   beyond the vector's cap.
-    function _measureVector(address solution, bytes memory input, bytes32 expectedReturnHash, uint256 gasCap)
-        internal
-        view
-        returns (uint8 status, uint256 used)
-    {
-        bytes memory callData = abi.encodeCall(ISolution.solve, (input));
-        bool ok;
-        bool tooLarge;
-        bytes memory returnData;
-        // Pre-expand memory past the largest returndata copy
-        // before the snapshot: otherwise the measured delta
-        // includes memory-expansion gas that depends on what
-        // the caller allocated earlier in the call, and the
-        // same solution would score a few gas differently via
-        // {submit}, {practiceScore} and {practiceBreakdown}.
-        // The expansion is paid once, outside the measurement;
-        // the copy itself stays inside it, identically for all.
-        assembly {
-            mstore(add(mload(0x40), add(MAX_RETURN_BYTES, 0x20)), 0)
-        }
-        uint256 before = gasleft();
-        assembly {
-            ok := staticcall(gasCap, solution, add(callData, 0x20), mload(callData), 0, 0)
-            let size := returndatasize()
-            if gt(size, MAX_RETURN_BYTES) {
-                // Signal oversized returndata through a sentinel the
-                // caller turns into a status; copying it first is
-                // exactly what this check exists to avoid.
-                returnData := 0
-                tooLarge := 1
-            }
-            if iszero(gt(size, MAX_RETURN_BYTES)) {
-                returnData := mload(0x40)
-                mstore(returnData, size)
-                returndatacopy(add(returnData, 0x20), 0, size)
-                mstore(0x40, add(add(returnData, 0x20), size))
-            }
-        }
-        used = before - gasleft();
-        if (tooLarge) return (3, used);
-        if (!ok) return (1, used);
-        if (keccak256(returnData) != expectedReturnHash) return (2, used);
-        return (0, used);
     }
 
     /// @notice Number of challenges ever created.
