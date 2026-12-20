@@ -9,6 +9,10 @@ jobs:
           submodules: recursive
       - uses: foundry-rs/foundry-toolchain@v1
       - run: forge build
+      # EIP-170: Arena once exceeded the 24,576-byte runtime limit
+      # and could not deploy to a real chain. --sizes fails the
+      # build if any contract crosses it again.
+      - run: forge build --sizes
       - run: forge fmt --check
       # CI profile: deeper invariant campaign (foundry.toml).
       - run: FOUNDRY_PROFILE=ci forge test
