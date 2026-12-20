@@ -224,8 +224,8 @@ The arena publishes its own costs: creating the SumArray
 challenge is ~1.93M gas (vectors stored on-chain, paid once by
 the creator), a first submission ~519k, an improvement ~195k,
 finalize ~120k and a prize claim ~33k. The benchmark suite
-asserts regression bounds and CI checks an exact gas snapshot,
-so drift is always a reviewed diff. Full table and method:
+asserts regression bounds in CI, with an exact local gas
+snapshot record (`make snapshot`). Full table and method:
 [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Testing

@@ -19,9 +19,10 @@ import {SortEightNaive, SortEightOptimized} from "../src/examples/SortEight.sol"
 ///   stable across runs and CI can check it. Bounds carry extra
 ///   headroom because forge versions meter the test harness
 ///   differently (CI stable measured submit/practice ~170-195k
-///   above a local nightly on identical code); the snapshot check
-///   runs with a tolerance for the same reason. The fences catch
-///   real regressions, not toolchain metering drift.
+///   above a local nightly on identical code, and whole-test gas
+///   up to 40% higher). These bounds are the CI fence; the exact
+///   .gas-snapshot is a local record only. The fences catch real
+///   regressions, not toolchain metering drift.
 contract GasBenchmarksTest is Test {
     Arena internal arena;
     address internal alice = makeAddr("alice");
