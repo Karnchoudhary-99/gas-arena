@@ -2,21 +2,24 @@
 pragma solidity 0.8.39;
 
 /// @title ExampleChallenges
-/// @notice The canonical test vectors for the two bundled example
+/// @notice The canonical test vectors for the bundled example
 ///   challenges, shared by the deploy script, the demos and the
 ///   tests so every surface registers exactly the same challenge.
 ///   Expected hashes follow the arena convention:
 ///   `keccak256(abi.encode(output))` where output is the bytes the
-///   solution returns (`abi.encode(result)` for both examples).
+///   solution returns (`abi.encode(result)` for the scalar
+///   examples, `abi.encode(sorted)` for SortEight).
 library ExampleChallenges {
     string internal constant SUM_TITLE = "Sum the array";
     string internal constant POPCOUNT_TITLE = "Count the set bits";
+    string internal constant SORT_TITLE = "Sort eight numbers";
 
     /// @dev Per-vector caps: generous for the naive solutions (the
     ///   64-element sum and the 256-iteration bit loop), tight
     ///   enough that an accidental quadratic still fails.
     uint256 internal constant SUM_GAS_CAP = 200_000;
     uint256 internal constant POPCOUNT_GAS_CAP = 100_000;
+    uint256 internal constant SORT_GAS_CAP = 50_000;
 
     /// @notice SumArray vectors: a small array, a 64-element array
     ///   (where the calldata walk pulls away), and the empty array
@@ -72,6 +75,44 @@ library ExampleChallenges {
             count += value & 1;
             value >>= 1;
         }
+    }
+
+    /// @notice SortEight vectors: reversed (worst case for bubble
+    ///   sort, same fixed cost for the network), already sorted,
+    ///   duplicates, all-equal, the extremes 0 and 2^256-1 in one
+    ///   vector, and an irregular set. Expected outputs come from
+    ///   the reference sort below, never hand-typed.
+    function sortVectors() internal pure returns (bytes[] memory inputs, bytes32[] memory expected) {
+        uint256[8][6] memory cases;
+        cases[0] = [uint256(8), 7, 6, 5, 4, 3, 2, 1];
+        cases[1] = [uint256(1), 2, 3, 4, 5, 6, 7, 8];
+        cases[2] = [uint256(5), 1, 5, 1, 5, 1, 5, 1];
+        cases[3] = [uint256(42), 42, 42, 42, 42, 42, 42, 42];
+        cases[4] = [type(uint256).max, 0, 1, type(uint256).max - 1, 2, 0, 7, 7];
+        cases[5] = [uint256(91), 7, 53, 7, 1000000, 3, 88, 41];
+        inputs = new bytes[](cases.length);
+        expected = new bytes32[](cases.length);
+        for (uint256 i = 0; i < cases.length; ++i) {
+            inputs[i] = abi.encode(cases[i]);
+            expected[i] = keccak256(abi.encode(abi.encode(referenceSort(cases[i]))));
+        }
+    }
+
+    /// @notice Deliberately boring insertion sort used to derive
+    ///   expected outputs; correctness by inspection beats clever.
+    ///   Independent of both bundled solutions on purpose, so a
+    ///   shared bug cannot make a wrong answer look expected.
+    function referenceSort(uint256[8] memory values) internal pure returns (uint256[8] memory) {
+        for (uint256 i = 1; i < 8; ++i) {
+            uint256 key = values[i];
+            uint256 j = i;
+            while (j > 0 && values[j - 1] > key) {
+                values[j] = values[j - 1];
+                --j;
+            }
+            values[j] = key;
+        }
+        return values;
     }
 
     function _hash(uint256 result) private pure returns (bytes32) {

@@ -6,6 +6,7 @@ import {Arena} from "../src/Arena.sol";
 import {ExampleChallenges} from "../src/examples/ExampleChallenges.sol";
 import {PopCountNaive, PopCountOptimized} from "../src/examples/PopCount.sol";
 import {SumArrayNaive, SumArrayOptimized} from "../src/examples/SumArray.sol";
+import {SortEightNaive, SortEightOptimized} from "../src/examples/SortEight.sol";
 
 contract ExamplesTest is Test {
     Arena internal arena;
@@ -13,6 +14,8 @@ contract ExamplesTest is Test {
     PopCountOptimized internal popOptimized;
     SumArrayNaive internal sumNaive;
     SumArrayOptimized internal sumOptimized;
+    SortEightNaive internal sortNaive;
+    SortEightOptimized internal sortOptimized;
 
     function setUp() public {
         arena = new Arena();
@@ -20,6 +23,8 @@ contract ExamplesTest is Test {
         popOptimized = new PopCountOptimized();
         sumNaive = new SumArrayNaive();
         sumOptimized = new SumArrayOptimized();
+        sortNaive = new SortEightNaive();
+        sortOptimized = new SortEightOptimized();
     }
 
     function test_popCountKnownValues() public view {
@@ -77,6 +82,48 @@ contract ExamplesTest is Test {
         // SWAR is constant-time: six vectors for well under the
         // naive loop's cost on a single dense word.
         assertLt(popGolfScore * 3, popNaiveScore);
+
+        (bytes[] memory sortInputs, bytes32[] memory sortExpected) = ExampleChallenges.sortVectors();
+        uint256 sortId = arena.createChallenge(
+            ExampleChallenges.SORT_TITLE,
+            sortInputs,
+            sortExpected,
+            ExampleChallenges.SORT_GAS_CAP,
+            block.timestamp + 1 days
+        );
+        vm.prank(alice);
+        uint256 sortNaiveScore = arena.submit(sortId, address(sortNaive));
+        vm.prank(bob);
+        uint256 sortGolfScore = arena.submit(sortId, address(sortOptimized));
+        assertLt(sortGolfScore, sortNaiveScore);
+    }
+
+    function test_sortEightKnownValues() public view {
+        uint256[8] memory reversed = [uint256(8), 7, 6, 5, 4, 3, 2, 1];
+        uint256[8] memory sorted = abi.decode(sortOptimized.solve(abi.encode(reversed)), (uint256[8]));
+        for (uint256 i = 0; i < 8; ++i) {
+            assertEq(sorted[i], i + 1);
+        }
+        // Extremes: 0 and 2^256-1 must land at the two ends.
+        uint256[8] memory extremes = [type(uint256).max, 0, 1, type(uint256).max - 1, 2, 0, 7, 7];
+        uint256[8] memory out = abi.decode(sortOptimized.solve(abi.encode(extremes)), (uint256[8]));
+        assertEq(out[0], 0);
+        assertEq(out[7], type(uint256).max);
+        assertEq(abi.encode(out), abi.encode(ExampleChallenges.referenceSort(extremes)));
+    }
+
+    /// @notice The sorting network is only trustworthy because this
+    ///   fuzz proves it against two independent sorts on arbitrary
+    ///   inputs, duplicates and extremes included.
+    function testFuzz_sortNetworkMatchesNaiveAndReference(uint256[8] memory values) public view {
+        bytes memory input = abi.encode(values);
+        bytes memory golf = sortOptimized.solve(input);
+        assertEq(golf, sortNaive.solve(input));
+        assertEq(golf, abi.encode(ExampleChallenges.referenceSort(values)));
+        uint256[8] memory sorted = abi.decode(golf, (uint256[8]));
+        for (uint256 i = 0; i + 1 < 8; ++i) {
+            assertLe(sorted[i], sorted[i + 1]);
+        }
     }
 
     function _pop(PopCountOptimized solution, uint256 value) internal view returns (uint256) {

@@ -16,6 +16,10 @@ jobs:
       - run: forge fmt --check
       # CI profile: deeper invariant campaign (foundry.toml).
       - run: FOUNDRY_PROFILE=ci forge test
+      # Benchmark gas must match the committed snapshot exactly;
+      # an intended gas change regenerates it (make snapshot) in
+      # the same PR, so drift is always a reviewed diff.
+      - run: forge snapshot --match-contract GasBenchmarksTest --snap .gas-snapshot --check
       # Demos and the deploy script are documentation that must
       # keep running: simulate all of them on every change.
       - run: forge script script/Demo.s.sol
