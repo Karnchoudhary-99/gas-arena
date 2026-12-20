@@ -685,16 +685,6 @@ contract Arena {
         );
     }
 
-    /// @dev True when a hidden round has fully settled the field:
-    ///   revealed, and every player hidden-scored. Only then do
-    ///   the leaderboard, {rankOf} and {finalize} switch from
-    ///   public scores to final scores — the board flips once,
-    ///   atomically, instead of mixing public and final scores
-    ///   while scoring is still in progress.
-    function _hiddenComplete(Challenge storage c) internal view returns (bool) {
-        return c.hiddenRevealed && c.hiddenScoredCount == c.players.length;
-    }
-
     /// @notice Sponsor top-up: anyone may add to a challenge's prize
     ///   pool while it is still open. The pool freezes at the
     ///   deadline so the split finalization computes is the split
@@ -1319,13 +1309,6 @@ contract Arena {
         for (uint256 i = 0; i < count; ++i) {
             page[i] = ids[offset + i];
         }
-    }
-
-    /// @dev Strict ranking order: lower score first, earlier best
-    ///   breaks a tie. Sequence numbers are unique per challenge, so
-    ///   the order is total — no two players ever compare equal.
-    function _ranksBefore(uint256 scoreA, uint256 seqA, uint256 scoreB, uint256 seqB) internal pure returns (bool) {
-        return scoreA < scoreB || (scoreA == scoreB && seqA < seqB);
     }
 
     /// @dev Entries in the page starting at `offset`: at most `limit`
