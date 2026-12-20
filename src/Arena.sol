@@ -9,6 +9,7 @@ import {Ranking} from "./libraries/Ranking.sol";
 import {SeasonStandings} from "./libraries/SeasonStandings.sol";
 import {Discovery} from "./libraries/Discovery.sol";
 import {Settlement} from "./libraries/Settlement.sol";
+import {HiddenRound} from "./libraries/HiddenRound.sol";
 import {Challenge, Season, Submission, PlayerProfile, CreatorProfile, SubmissionPreview} from "./ArenaTypes.sol";
 
 /// @title Arena
@@ -593,7 +594,7 @@ contract Arena {
         pure
         returns (bytes32)
     {
-        return keccak256(abi.encode(inputs, expectedReturnHashes, salt));
+        return HiddenRound.hiddenCommitmentFor(inputs, expectedReturnHashes, salt);
     }
 
     /// @notice Add a hidden-vector round to your challenge: commit
@@ -617,23 +618,9 @@ contract Arena {
     ///   be called.
     function enableHiddenRound(uint256 challengeId, bytes32 commitment, uint256 revealDeadline) external payable {
         Challenge storage c = _challenge(challengeId);
-        if (msg.sender != c.creator) revert NotChallengeCreator(challengeId);
-        if (c.cancelled) revert ChallengeIsCancelled(challengeId);
-        if (c.hiddenCommitment != bytes32(0)) revert HiddenAlreadyEnabled(challengeId);
-        if (commitment == bytes32(0)) revert HiddenCommitmentEmpty();
-        if (msg.value == 0) revert HiddenBondRequired();
-        if (c.submissions > 0) revert ChallengeHasSubmissions(challengeId);
-        if (block.timestamp > c.deadline) revert ChallengeClosed(challengeId);
-        if (revealDeadline <= c.deadline || revealDeadline > c.deadline + MAX_REVEAL_WINDOW) {
-            revert RevealDeadlineInvalid(challengeId);
-        }
-        if (c.inSeason && revealDeadline > _seasons[c.seasonId].endsAt) {
-            revert RevealDeadlineInvalid(challengeId);
-        }
-        c.hiddenCommitment = commitment;
-        c.revealDeadline = revealDeadline;
-        c.hiddenBond = msg.value;
-        emit HiddenRoundEnabled(challengeId, commitment, revealDeadline, msg.value);
+        HiddenRound.enableHiddenRound(
+            challengeId, c, commitment, revealDeadline, c.inSeason ? _seasons[c.seasonId].endsAt : 0
+        );
     }
 
     /// @notice Hidden-round state in one call: whether a round is
@@ -656,18 +643,7 @@ contract Arena {
             uint256 totalPlayers
         )
     {
-        Challenge storage c = _challenge(challengeId);
-        return (
-            c.hiddenCommitment != bytes32(0),
-            c.hiddenCommitment,
-            c.revealDeadline,
-            c.hiddenBond,
-            c.hiddenRevealed,
-            c.hiddenVoided,
-            c.hiddenInputs.length,
-            c.hiddenScoredCount,
-            c.players.length
-        );
+        return HiddenRound.hiddenStatus(_challenge(challengeId));
     }
 
     /// @notice Reveal the hidden vectors after the submission
@@ -689,27 +665,7 @@ contract Arena {
         bytes32[] calldata expectedReturnHashes,
         bytes32 salt
     ) external {
-        Challenge storage c = _challenge(challengeId);
-        if (c.cancelled) revert ChallengeIsCancelled(challengeId);
-        if (c.hiddenCommitment == bytes32(0)) revert HiddenNotEnabled(challengeId);
-        if (c.hiddenRevealed) revert HiddenAlreadyRevealed(challengeId);
-        if (block.timestamp <= c.deadline) revert RevealTooEarly(challengeId);
-        if (block.timestamp > c.revealDeadline) revert RevealWindowClosed(challengeId);
-        if (inputs.length == 0) revert NoVectors();
-        if (inputs.length > MAX_VECTORS) revert TooManyVectors();
-        if (inputs.length != expectedReturnHashes.length) revert VectorLengthMismatch();
-        for (uint256 i = 0; i < inputs.length; ++i) {
-            if (inputs[i].length > MAX_INPUT_BYTES) revert InputTooLarge(i);
-        }
-        if (hiddenCommitmentFor(inputs, expectedReturnHashes, salt) != c.hiddenCommitment) {
-            revert CommitmentMismatch(challengeId);
-        }
-        for (uint256 i = 0; i < inputs.length; ++i) {
-            c.hiddenInputs.push(inputs[i]);
-            c.hiddenExpectedReturnHashes.push(expectedReturnHashes[i]);
-        }
-        c.hiddenRevealed = true;
-        emit HiddenVectorsRevealed(challengeId, inputs.length);
+        HiddenRound.revealHiddenVectors(challengeId, _challenge(challengeId), inputs, expectedReturnHashes, salt);
     }
 
     /// @notice One revealed hidden vector, for auditing the round
@@ -720,9 +676,7 @@ contract Arena {
         view
         returns (bytes memory input, bytes32 expectedReturnHash)
     {
-        Challenge storage c = _challenge(challengeId);
-        if (!c.hiddenRevealed) revert HiddenNotRevealed(challengeId);
-        return (c.hiddenInputs[vector], c.hiddenExpectedReturnHashes[vector]);
+        return HiddenRound.getHiddenVector(challengeId, _challenge(challengeId), vector);
     }
 
     /// @notice Re-score one player's best solution on the revealed
@@ -737,11 +691,7 @@ contract Arena {
     /// @return qualified True when the player passed and now holds
     ///   a final score; false when disqualified.
     function scoreHidden(uint256 challengeId, address player) external returns (bool qualified) {
-        Challenge storage c = _challenge(challengeId);
-        if (!c.hiddenRevealed) revert HiddenNotRevealed(challengeId);
-        if (bestOf[challengeId][player] == 0) revert PlayerNotScored(challengeId, player);
-        if (hiddenScoredOf[challengeId][player]) revert AlreadyHiddenScored(challengeId, player);
-        return _scoreHidden(challengeId, c, player);
+        return _scoreHiddenOne(challengeId, _challenge(challengeId), player);
     }
 
     /// @notice Hidden-score a page of the player registry in one
@@ -757,45 +707,30 @@ contract Arena {
         for (uint256 i = 0; i < count; ++i) {
             address player = c.players[offset + i];
             if (hiddenScoredOf[challengeId][player]) continue;
-            _scoreHidden(challengeId, c, player);
+            _scoreHiddenOne(challengeId, c, player);
             ++scored;
         }
     }
 
-    /// @dev The hidden re-score itself. Code identity is checked
-    ///   first: the pinned codehash must still be the code at the
-    ///   best solution's address, or the player is disqualified
-    ///   without running a vector — re-scoring different code than
-    ///   the code that earned the public score would prove
-    ///   nothing. Exactly-once is enforced by the callers'
-    ///   `hiddenScoredOf` check / skip, and the flag is set before
-    ///   any external call here as well.
-    function _scoreHidden(uint256 challengeId, Challenge storage c, address player) internal returns (bool) {
+    /// @dev One player's hidden scoring via the HiddenRound
+    ///   library. Exactly-once lives here: the scored flag and
+    ///   count are set before delegating, and a library revert
+    ///   (not revealed, never scored) rolls both back.
+    function _scoreHiddenOne(uint256 challengeId, Challenge storage c, address player) internal returns (bool) {
+        if (hiddenScoredOf[challengeId][player]) revert AlreadyHiddenScored(challengeId, player);
         hiddenScoredOf[challengeId][player] = true;
         c.hiddenScoredCount += 1;
-        address solution = bestSolutionOf[challengeId][player];
-        if (solution.codehash != bestCodeHashOf[challengeId][player]) {
-            disqualifiedOf[challengeId][player] = true;
-            emit HiddenDisqualified(challengeId, player, DQ_CODE_CHANGED, 0);
-            return false;
-        }
-        uint256 hiddenScore = 0;
-        for (uint256 i = 0; i < c.hiddenInputs.length; ++i) {
-            (uint8 status, uint256 used) = VectorMeasure.measureVector(
-                solution, c.hiddenInputs[i], c.hiddenExpectedReturnHashes[i], c.gasCapPerVector
-            );
-            if (status != 0) {
-                disqualifiedOf[challengeId][player] = true;
-                emit HiddenDisqualified(challengeId, player, DQ_VECTOR_FAILED, i);
-                return false;
-            }
-            hiddenScore += used;
-        }
-        hiddenScoreOf[challengeId][player] = hiddenScore;
-        uint256 finalScore = bestOf[challengeId][player] + hiddenScore;
-        finalScoreOf[challengeId][player] = finalScore;
-        emit HiddenScored(challengeId, player, hiddenScore, finalScore);
-        return true;
+        return HiddenRound.scoreHidden(
+            challengeId,
+            c,
+            player,
+            bestOf[challengeId][player],
+            bestSolutionOf[challengeId][player],
+            bestCodeHashOf[challengeId][player],
+            hiddenScoreOf[challengeId],
+            finalScoreOf[challengeId],
+            disqualifiedOf[challengeId]
+        );
     }
 
     /// @dev True when a hidden round has fully settled the field:
