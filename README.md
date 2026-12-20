@@ -17,7 +17,7 @@ state itself, so nobody has to trust a scoreboard server.
       solution contract, score by measured gas, best-per-player and
       overall leader tracking
 - [x] Example challenge with naive vs optimized solutions showing the
-      gas gap the arena measures (SumArray: 20249 vs 6269 gas in the
+      gas gap the arena measures (SumArray: 21,554 vs 7,222 gas in the
       demo script)
 - [x] Leaderboard views (top-N with paging, earliest-best tie-break,
       `rankOf` with gap to leader) and per-challenge submission
@@ -41,8 +41,10 @@ state itself, so nobody has to trust a scoreboard server.
       re-scored permissionlessly — overfitters are disqualified,
       a withheld reveal voids the challenge with refunds
 - [x] Deploy + demo scripts: `script/Deploy.s.sol` deploys the
-      arena and seeds Season 1 with both example challenges
-      (SumArray and PopCount — naive bit loop vs SWAR, 95% saved);
+      arena and seeds Season 1 with the example challenges
+      (SumArray, PopCount — naive bit loop vs SWAR, 95% saved —
+      and SortEight, bubble sort vs a 19-comparator sorting
+      network, 79% saved);
       anvil walkthrough and testnet steps in
       [docs/deploy.md](docs/deploy.md), demos simulated in CI
 - [x] Challenge cancellation: creator may cancel before anyone
@@ -75,6 +77,12 @@ state itself, so nobody has to trust a scoreboard server.
       ABI; Arena is now 23,158 B, guarded by a size regression
       test and `forge build --sizes` in CI — see
       [docs/architecture.md](docs/architecture.md)
+- [x] Third example challenge (SortEight: bubble sort vs Batcher's
+      19-comparator sorting network, fuzz-proven against two
+      independent sorts, 79% saved) seeded into Season 1, plus a
+      gas benchmark suite with regression bounds and a committed
+      `.gas-snapshot` CI gate — see
+      [docs/benchmarks.md](docs/benchmarks.md)
 - [ ] Self-review checklist + public flip
 
 ## How scoring works
@@ -204,11 +212,21 @@ forge test                  # unit + fuzz + invariant tests
 forge build                 # compile
 forge script script/Demo.s.sol   # naive vs optimized, prizes + season settled, proxy rejected
 forge script script/HiddenDemo.s.sol  # overfitter leads publicly, hidden round disqualifies it
-forge script script/ExamplesDemo.s.sol  # both seeded challenges: 66% and 95% saved
+forge script script/ExamplesDemo.s.sol  # seeded challenges: 66%, 95% and 79% saved
 forge script script/CancelDemo.s.sol    # cancel before entries: refunds pulled, entry fence
 forge script script/PracticeDemo.s.sol  # dry-run, breakdown, preview, then submit exact
 forge script script/DiscoveryDemo.s.sol  # feeds, indexes and profiles from state alone
 ```
+
+## Benchmarks
+
+The arena publishes its own costs: creating the SumArray
+challenge is ~1.93M gas (vectors stored on-chain, paid once by
+the creator), a first submission ~519k, an improvement ~195k,
+finalize ~120k and a prize claim ~33k. The benchmark suite
+asserts regression bounds and CI checks an exact gas snapshot,
+so drift is always a reviewed diff. Full table and method:
+[docs/benchmarks.md](docs/benchmarks.md).
 
 ## Testing
 
@@ -224,7 +242,7 @@ pass vacuously. Details and limits: [docs/invariants.md](docs/invariants.md).
 
 ```bash
 anvil   # local chain
-make deploy-local   # arena + Season 1 with both example challenges
+make deploy-local   # arena + Season 1 with the example challenges
 ```
 
 Testnet steps, configuration knobs and safety notes live in

@@ -1,7 +1,7 @@
 # Deploying gas-arena
 
 One script, `script/Deploy.s.sol`, deploys the `Arena` contract and
-(optionally) seeds Season 1 with the two bundled example challenges —
+(optionally) seeds Season 1 with the three bundled example challenges —
 "Sum the array" and "Count the set bits", free entry, no prize pool.
 Seeding money is deliberately not part of deployment: prize pools are
 funded afterwards with `addPrize`, by a human who meant to.
@@ -57,7 +57,7 @@ All knobs are environment variables; every one is optional.
 | Variable | Default | Meaning |
 |---|---|---|
 | `PRIVATE_KEY` | unset | Signer. Omit to use forge's `--account`/`--sender`. |
-| `SEED_EXAMPLES` | `true` | Seed Season 1 + both example challenges. |
+| `SEED_EXAMPLES` | `true` | Seed Season 1 + the example challenges. |
 | `CHALLENGE_DAYS` | `7` | Submission window for seeded challenges. |
 | `SEASON_DAYS` | `14` | Season window; must be ≥ `CHALLENGE_DAYS`. |
 
