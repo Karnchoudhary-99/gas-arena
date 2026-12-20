@@ -162,19 +162,29 @@ library Cards {
         // round completes — read through Ranking so the card
         // and the leaderboard can never disagree.
         if (card.state != CARD_CANCELLED && card.state != CARD_VOIDED && c.players.length > 0) {
-            (address[] memory top, uint256[] memory scores) = Ranking.leaderboard(
-                c,
-                0,
-                1,
-                bestOf[challengeId],
-                finalScoreOf[challengeId],
-                disqualifiedOf[challengeId],
-                bestSeq[challengeId]
+            (card.leader, card.bestScore) = _leader(
+                c, bestOf[challengeId], finalScoreOf[challengeId], disqualifiedOf[challengeId], bestSeq[challengeId]
             );
-            if (top.length > 0) {
-                card.leader = top[0];
-                card.bestScore = scores[0];
-            }
+        }
+    }
+
+    /// @dev Top of the board that counts, in its own frame: the
+    ///   nested-mapping parameters plus the Ranking call overflow
+    ///   the stack inline in {_card}. Zero address and score when
+    ///   the board is empty — every player disqualified by a
+    ///   completed hidden round.
+    function _leader(
+        Challenge storage c,
+        mapping(address => uint256) storage best,
+        mapping(address => uint256) storage finalScore,
+        mapping(address => bool) storage disqualified,
+        mapping(address => uint256) storage seqOf
+    ) internal view returns (address leader, uint256 bestScore) {
+        (address[] memory top, uint256[] memory scores) =
+            Ranking.leaderboard(c, 0, 1, best, finalScore, disqualified, seqOf);
+        if (top.length > 0) {
+            leader = top[0];
+            bestScore = scores[0];
         }
     }
 
