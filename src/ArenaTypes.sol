@@ -184,3 +184,34 @@ struct SubmissionPreview {
     bool wouldLead;
     bool personalBest;
 }
+
+/// @notice One challenge as a client renders it in a list: every
+///   field a home-screen or topic-feed card needs, in one call,
+///   instead of stitching getChallenge + getPrizeInfo +
+///   playerCount + getChallengeTags + lifecycle flags together
+///   per id. `leader`/`bestScore` read the board that counts —
+///   final scores once a hidden round completes, so a
+///   disqualified overfitter never headlines a card — and are
+///   zero when nobody leads (no players yet, cancelled, or
+///   voided: a voided challenge crowns nobody). `state` is one
+///   of Arena's CARD_* codes: open, awaiting finalization,
+///   finalized, cancelled, voided.
+struct ChallengeCard {
+    uint256 id;
+    address creator;
+    string title;
+    uint256 deadline;
+    uint256 vectors;
+    uint256 gasCapPerVector;
+    uint256 entryFee;
+    uint256 prizePool;
+    uint256 players;
+    uint256 submissions;
+    address leader;
+    uint256 bestScore;
+    uint8 state;
+    bool inSeason;
+    uint256 seasonId;
+    bool hasHiddenRound;
+    string[] tags;
+}
