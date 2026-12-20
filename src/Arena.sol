@@ -6,6 +6,7 @@ import {BytecodeGate} from "./libraries/BytecodeGate.sol";
 import {VectorMeasure} from "./libraries/VectorMeasure.sol";
 import {Practice} from "./libraries/Practice.sol";
 import {Ranking} from "./libraries/Ranking.sol";
+import {SeasonStandings} from "./libraries/SeasonStandings.sol";
 import {Challenge, Season, Submission, PlayerProfile, CreatorProfile, SubmissionPreview} from "./ArenaTypes.sol";
 
 /// @title Arena
@@ -1135,17 +1136,7 @@ contract Arena {
     ///   worth the same — no creator can inflate their series.
     ///   Rank 0 (never scored) earns nothing.
     function pointsForRank(uint256 rank) public pure returns (uint256) {
-        if (rank == 1) return 25;
-        if (rank == 2) return 18;
-        if (rank == 3) return 15;
-        if (rank == 4) return 12;
-        if (rank == 5) return 10;
-        if (rank == 6) return 8;
-        if (rank == 7) return 6;
-        if (rank == 8) return 4;
-        if (rank == 9) return 2;
-        if (rank == 10) return 1;
-        return 0;
+        return SeasonStandings.pointsForRank(rank);
     }
 
     /// @dev Add a player to a season's registry on their first
@@ -1195,83 +1186,9 @@ contract Arena {
         view
         returns (address[] memory players, uint256[] memory points, uint256[] memory wins)
     {
-        Season storage s = _season(seasonId);
-        uint256 total = s.players.length;
-        uint256 count = _pageSize(total, offset, limit);
-        players = new address[](count);
-        points = new uint256[](count);
-        wins = new uint256[](count);
-        if (count == 0) return (players, points, wins);
-
-        (address[] memory ranked, uint256[] memory rankedPoints, uint256[] memory rankedWins) =
-            _seasonRanked(seasonId, s);
-        for (uint256 i = 0; i < count; ++i) {
-            players[i] = ranked[offset + i];
-            points[i] = rankedPoints[offset + i];
-            wins[i] = rankedWins[offset + i];
-        }
-    }
-
-    /// @dev Every season player in standings order. Insertion sort
-    ///   over parallel arrays, carrying each player's registry
-    ///   index for the final tie-break.
-    function _seasonRanked(uint256 seasonId, Season storage s)
-        internal
-        view
-        returns (address[] memory ranked, uint256[] memory rankedPoints, uint256[] memory rankedWins)
-    {
-        uint256 total = s.players.length;
-        ranked = new address[](total);
-        rankedPoints = new uint256[](total);
-        rankedWins = new uint256[](total);
-        uint256[] memory rankedIndex = new uint256[](total);
-        for (uint256 i = 0; i < total; ++i) {
-            address player = s.players[i];
-            ranked[i] = player;
-            rankedPoints[i] = seasonPointsOf[seasonId][player];
-            rankedWins[i] = seasonWinsOf[seasonId][player];
-            rankedIndex[i] = i;
-        }
-        for (uint256 i = 1; i < total; ++i) {
-            address player = ranked[i];
-            uint256 points = rankedPoints[i];
-            uint256 wins = rankedWins[i];
-            uint256 index = rankedIndex[i];
-            uint256 j = i;
-            while (
-                j > 0
-                    && _seasonRanksBefore(
-                        points, wins, index, rankedPoints[j - 1], rankedWins[j - 1], rankedIndex[j - 1]
-                    )
-            ) {
-                ranked[j] = ranked[j - 1];
-                rankedPoints[j] = rankedPoints[j - 1];
-                rankedWins[j] = rankedWins[j - 1];
-                rankedIndex[j] = rankedIndex[j - 1];
-                --j;
-            }
-            ranked[j] = player;
-            rankedPoints[j] = points;
-            rankedWins[j] = wins;
-            rankedIndex[j] = index;
-        }
-    }
-
-    /// @dev Strict standings order: more points first, more wins
-    ///   breaks a points tie, earlier registry position breaks a
-    ///   wins tie. Registry positions are unique per season, so no
-    ///   two players ever compare equal.
-    function _seasonRanksBefore(
-        uint256 pointsA,
-        uint256 winsA,
-        uint256 indexA,
-        uint256 pointsB,
-        uint256 winsB,
-        uint256 indexB
-    ) internal pure returns (bool) {
-        if (pointsA != pointsB) return pointsA > pointsB;
-        if (winsA != winsB) return winsA > winsB;
-        return indexA < indexB;
+        return SeasonStandings.seasonStandings(
+            _season(seasonId), offset, limit, seasonPointsOf[seasonId], seasonWinsOf[seasonId]
+        );
     }
 
     /// @notice One player's season standing without reading the
@@ -1287,35 +1204,9 @@ contract Arena {
         view
         returns (uint256 rank, uint256 points, uint256 wins, uint256 gapToLeader)
     {
-        Season storage s = _season(seasonId);
-        uint256 indexPlusOne = _seasonPlayerIndex[seasonId][player];
-        if (indexPlusOne == 0) return (0, 0, 0, 0);
-        points = seasonPointsOf[seasonId][player];
-        wins = seasonWinsOf[seasonId][player];
-        uint256 leaderPoints;
-        (rank, leaderPoints) = _seasonRankAndLeader(seasonId, s, points, wins, indexPlusOne - 1);
-        gapToLeader = leaderPoints - points;
-    }
-
-    /// @dev The counting loop behind {seasonRankOf}, in its own
-    ///   frame: rank is 1 plus everyone strictly ahead, and the
-    ///   leader's points are the board maximum.
-    function _seasonRankAndLeader(uint256 seasonId, Season storage s, uint256 points, uint256 wins, uint256 index)
-        internal
-        view
-        returns (uint256 rank, uint256 leaderPoints)
-    {
-        rank = 1;
-        leaderPoints = points;
-        for (uint256 i = 0; i < s.players.length; ++i) {
-            if (i == index) continue;
-            address other = s.players[i];
-            uint256 otherPoints = seasonPointsOf[seasonId][other];
-            if (otherPoints > leaderPoints) leaderPoints = otherPoints;
-            if (_seasonRanksBefore(otherPoints, seasonWinsOf[seasonId][other], i, points, wins, index)) {
-                ++rank;
-            }
-        }
+        return SeasonStandings.seasonRankOf(
+            _season(seasonId), player, seasonPointsOf[seasonId], seasonWinsOf[seasonId], _seasonPlayerIndex[seasonId]
+        );
     }
 
     /// @notice The season champion: standings leader once the title
@@ -1326,14 +1217,9 @@ contract Arena {
     ///   must not crown anyone. A decided season nobody scored in
     ///   has champion `address(0)`.
     function seasonChampion(uint256 seasonId) external view returns (address champion, uint256 points, bool decided) {
-        Season storage s = _season(seasonId);
-        decided = block.timestamp > s.endsAt;
-        for (uint256 i = 0; decided && i < s.challengeIds.length; ++i) {
-            if (!_challenges[s.challengeIds[i]].finalized) decided = false;
-        }
-        if (s.players.length == 0) return (address(0), 0, decided);
-        (address[] memory ranked, uint256[] memory rankedPoints,) = _seasonRanked(seasonId, s);
-        return (ranked[0], rankedPoints[0], decided);
+        return SeasonStandings.seasonChampion(
+            _season(seasonId), _challenges, seasonPointsOf[seasonId], seasonWinsOf[seasonId]
+        );
     }
 
     /// @notice Which season a challenge belongs to, if any.
