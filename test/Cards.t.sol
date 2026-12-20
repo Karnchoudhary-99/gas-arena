@@ -207,4 +207,111 @@ contract CardsTest is Test {
         vm.expectRevert(abi.encodeWithSelector(Arena.UnknownChallenge.selector, 7));
         arena.challengeCard(7);
     }
+
+    function testBatchCardsOrderDuplicatesAndBounds() public {
+        uint256 a = _create("First", block.timestamp + 1 days);
+        uint256 b = _create("Second", block.timestamp + 2 days);
+        uint256[] memory ids = new uint256[](3);
+        ids[0] = b;
+        ids[1] = a;
+        ids[2] = b;
+        ChallengeCard[] memory cards = arena.challengeCards(ids);
+        assertEq(cards.length, 3);
+        assertEq(cards[0].title, "Second");
+        assertEq(cards[1].title, "First");
+        assertEq(cards[2].id, b, "duplicates answered as asked");
+
+        assertEq(arena.challengeCards(new uint256[](0)).length, 0, "empty batch, empty answer");
+
+        uint256[] memory tooMany = new uint256[](arena.MAX_CARDS() + 1);
+        vm.expectRevert(abi.encodeWithSelector(Arena.TooManyCards.selector, tooMany.length));
+        arena.challengeCards(tooMany);
+
+        uint256[] memory withUnknown = new uint256[](2);
+        withUnknown[0] = a;
+        withUnknown[1] = 99;
+        vm.expectRevert(abi.encodeWithSelector(Arena.UnknownChallenge.selector, 99));
+        arena.challengeCards(withUnknown);
+    }
+
+    function testOpenAndRecentCardFeeds() public {
+        uint256 late = _create("Late", block.timestamp + 3 days);
+        uint256 soon = _create("Soon", block.timestamp + 1 days);
+        uint256 cancelled = _create("Cancelled", block.timestamp + 2 days);
+        vm.prank(creator);
+        arena.cancelChallenge(cancelled);
+
+        (ChallengeCard[] memory open, uint256 totalOpen) = arena.openChallengeCards(0, 10);
+        assertEq(totalOpen, 2);
+        assertEq(open.length, 2);
+        assertEq(open[0].id, soon, "soonest deadline first");
+        assertEq(open[1].id, late);
+        // Same ids, same order as the id feed it renders.
+        (uint256[] memory openIds, uint256 openTotal) = arena.openChallenges(0, 10);
+        assertEq(openTotal, totalOpen);
+        assertEq(open[0].id, openIds[0]);
+        assertEq(open[1].id, openIds[1]);
+
+        (ChallengeCard[] memory secondPage, uint256 totalAgain) = arena.openChallengeCards(1, 1);
+        assertEq(totalAgain, 2);
+        assertEq(secondPage.length, 1);
+        assertEq(secondPage[0].id, late);
+        (ChallengeCard[] memory pastEnd,) = arena.openChallengeCards(5, 10);
+        assertEq(pastEnd.length, 0, "past the end pages empty");
+
+        ChallengeCard[] memory recent = arena.recentChallengeCards(0, 10);
+        assertEq(recent.length, 3, "archive includes cancelled");
+        assertEq(recent[0].id, cancelled, "newest first");
+        assertEq(recent[0].state, 3);
+        assertEq(recent[1].id, soon);
+        assertEq(recent[2].id, late);
+        assertEq(arena.recentChallengeCards(3, 10).length, 0);
+        assertEq(arena.recentChallengeCards(0, 0).length, 0, "limit 0 pages empty");
+    }
+
+    /// @notice Whatever page a client asks for, the card feeds
+    ///   must render exactly the ids the id feeds return, in
+    ///   order — the two surfaces can never drift.
+    function testFuzzCardFeedsAgreeWithIdFeeds(uint256 offset, uint256 limit) public {
+        for (uint256 i = 0; i < 5; ++i) {
+            _create("Challenge", block.timestamp + (i + 1) * 1 days);
+        }
+        offset = bound(offset, 0, 8);
+        limit = bound(limit, 0, 120);
+
+        (ChallengeCard[] memory openCards, uint256 cardTotal) = arena.openChallengeCards(offset, limit);
+        (uint256[] memory openIds, uint256 idTotal) = arena.openChallenges(offset, limit);
+        assertEq(cardTotal, idTotal);
+        assertEq(openCards.length, openIds.length);
+        for (uint256 i = 0; i < openIds.length; ++i) {
+            assertEq(openCards[i].id, openIds[i]);
+            assertEq(openCards[i].state, 0, "open feed only holds open cards");
+        }
+
+        ChallengeCard[] memory recentCards = arena.recentChallengeCards(offset, limit);
+        uint256[] memory recentIds = arena.recentChallenges(offset, limit);
+        assertEq(recentCards.length, recentIds.length);
+        for (uint256 i = 0; i < recentIds.length; ++i) {
+            assertEq(recentCards[i].id, recentIds[i]);
+        }
+    }
+
+    /// @notice A batch card is the single card: batching must not
+    ///   render a different challenge than asking one by one.
+    function testFuzzBatchAgreesWithSingle(uint256 pick) public {
+        uint256[] memory created = new uint256[](4);
+        for (uint256 i = 0; i < 4; ++i) {
+            created[i] = _create("Challenge", block.timestamp + (i + 1) * 1 days);
+        }
+        uint256 id = created[bound(pick, 0, 3)];
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        ChallengeCard memory batched = arena.challengeCards(ids)[0];
+        ChallengeCard memory single = arena.challengeCard(id);
+        assertEq(batched.id, single.id);
+        assertEq(batched.title, single.title);
+        assertEq(batched.deadline, single.deadline);
+        assertEq(batched.state, single.state);
+        assertEq(batched.leader, single.leader);
+    }
 }
