@@ -222,4 +222,117 @@ contract TagsTest is Test {
         arena.setChallengeTags(id, five);
         assertEq(arena.getChallengeTags(id).length, arena.MAX_TAGS());
     }
+
+    function _createTagged(uint256 deadline, string[] memory tags) internal returns (uint256 id) {
+        id = _create(deadline);
+        vm.prank(creator);
+        arena.setChallengeTags(id, tags);
+    }
+
+    function testTagIndexOrderCountAndPaging() public {
+        uint256 first = _createTagged(block.timestamp + 3 days, _tags("arrays", "loops"));
+        uint256 untagged = _create(block.timestamp + 3 days);
+        uint256 second = _createTagged(block.timestamp + 2 days, _tags("arrays"));
+        uint256 third = _createTagged(block.timestamp + 1 days, _tags("sorting", "arrays"));
+
+        assertEq(arena.tagChallengeCount("arrays"), 3);
+        assertEq(arena.tagChallengeCount("loops"), 1);
+        assertEq(arena.tagChallengeCount("sorting"), 1);
+        assertEq(arena.tagChallengeCount("unknown"), 0);
+        assertEq(arena.tagChallengeCount("Not Canonical"), 0, "invalid tags were never indexed");
+
+        (uint256[] memory page, uint256 total) = arena.challengesByTag("arrays", 0, 100);
+        assertEq(total, 3);
+        assertEq(page.length, 3);
+        assertEq(page[0], first, "tagging order, not deadline order");
+        assertEq(page[1], second);
+        assertEq(page[2], third);
+        assertTrue(untagged != page[0] && untagged != page[1] && untagged != page[2]);
+
+        (uint256[] memory tail, uint256 tailTotal) = arena.challengesByTag("arrays", 2, 100);
+        assertEq(tailTotal, 3, "total survives paging");
+        assertEq(tail.length, 1);
+        assertEq(tail[0], third);
+        (uint256[] memory past, uint256 pastTotal) = arena.challengesByTag("arrays", 3, 10);
+        assertEq(past.length, 0);
+        assertEq(pastTotal, 3);
+        (uint256[] memory none, uint256 noneTotal) = arena.challengesByTag("unknown", 0, 10);
+        assertEq(none.length, 0);
+        assertEq(noneTotal, 0);
+    }
+
+    function testOpenChallengesByTagSoonestDeadlineFirst() public {
+        uint256 late = _createTagged(block.timestamp + 3 days, _tags("arrays"));
+        uint256 soon = _createTagged(block.timestamp + 1 days, _tags("arrays"));
+        uint256 mid = _createTagged(block.timestamp + 2 days, _tags("arrays"));
+        _createTagged(block.timestamp + 1 days, _tags("sorting"));
+
+        (uint256[] memory page, uint256 totalOpen) = arena.openChallengesByTag("arrays", 0, 100);
+        assertEq(totalOpen, 3);
+        assertEq(page[0], soon);
+        assertEq(page[1], mid);
+        assertEq(page[2], late);
+
+        (uint256[] memory secondPage, uint256 totalAgain) = arena.openChallengesByTag("arrays", 1, 1);
+        assertEq(totalAgain, 3);
+        assertEq(secondPage.length, 1);
+        assertEq(secondPage[0], mid);
+    }
+
+    function testOpenChallengesByTagExcludesClosedStates() public {
+        uint256 open = _createTagged(block.timestamp + 2 days, _tags("arrays"));
+        uint256 cancelled = _createTagged(block.timestamp + 2 days, _tags("arrays"));
+        uint256 expiring = _createTagged(block.timestamp + 1 days, _tags("arrays"));
+        vm.prank(creator);
+        arena.cancelChallenge(cancelled);
+
+        // At the deadline second the expiring challenge is still
+        // open, exactly as submit sees it; one second later it is
+        // out of the feed but stays in the archive.
+        vm.warp(block.timestamp + 1 days);
+        (, uint256 atDeadline) = arena.openChallengesByTag("arrays", 0, 100);
+        assertEq(atDeadline, 2, "open + expiring, cancelled excluded");
+        vm.warp(block.timestamp + 1);
+        (uint256[] memory page, uint256 totalOpen) = arena.openChallengesByTag("arrays", 0, 100);
+        assertEq(totalOpen, 1);
+        assertEq(page[0], open);
+        assertEq(arena.tagChallengeCount("arrays"), 3, "archive keeps every lifecycle state");
+
+        // Finalized challenges leave the open feed too.
+        vm.warp(block.timestamp + 2 days);
+        arena.finalize(open);
+        (, uint256 afterFinalize) = arena.openChallengesByTag("arrays", 0, 100);
+        assertEq(afterFinalize, 0);
+    }
+
+    /// @notice Random tag assignments over a small tag set: the
+    ///   index must contain exactly the challenges carrying each
+    ///   tag, once each, agreeing with hasTag on every entry.
+    function testFuzzTagIndexConsistency(uint256 seed) public {
+        string[3] memory pool = ["arrays", "sorting", "bit-tricks"];
+        uint256[3] memory expected;
+        for (uint256 i = 0; i < 12; ++i) {
+            uint256 pick = uint256(keccak256(abi.encode(seed, i))) % 4; // 3 = untagged
+            if (pick == 3) {
+                _create(block.timestamp + 1 days);
+            } else {
+                _createTagged(block.timestamp + 1 days, _tags(pool[pick]));
+                ++expected[pick];
+            }
+        }
+        for (uint256 t = 0; t < 3; ++t) {
+            assertEq(arena.tagChallengeCount(pool[t]), expected[t]);
+            (uint256[] memory page, uint256 total) = arena.challengesByTag(pool[t], 0, 100);
+            assertEq(total, expected[t]);
+            assertEq(page.length, expected[t]);
+            for (uint256 i = 0; i < page.length; ++i) {
+                assertTrue(arena.hasTag(page[i], pool[t]), "indexed challenge carries the tag");
+                for (uint256 j = i + 1; j < page.length; ++j) {
+                    assertTrue(page[i] != page[j], "no challenge indexed twice");
+                }
+            }
+            (, uint256 totalOpen) = arena.openChallengesByTag(pool[t], 0, 100);
+            assertEq(totalOpen, expected[t], "all tagged challenges still open");
+        }
+    }
 }
