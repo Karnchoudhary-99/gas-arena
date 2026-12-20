@@ -20,20 +20,23 @@ feature clusters behind single library entry points. (Extracting
 small helpers does not work — each delegatecall stub plus ABI
 encode/decode at every call site eats the saving.)
 
-After the split Arena is **23,158 bytes** (1,418 bytes of margin),
-and every library is far under the limit:
+After the split Arena was **23,158 bytes**; season admin and
+prize top-ups have since joined their libraries and challenge
+tags added a ninth, leaving Arena at **24,148 bytes** (428 bytes
+of margin), and every library is far under the limit:
 
 | Contract | Runtime (B) | Holds |
 | --- | ---: | --- |
-| Arena | 23,158 | State, creation, submit, claim, season admin, wrappers |
+| Arena | 24,148 | State, creation, submit, claim, wrappers |
 | BytecodeGate | 1,401 | Minimal-proxy + forbidden-opcode gate, `inspectSolution` |
 | VectorMeasure | 969 | The measured `staticcall` behind every score |
 | Practice | 3,132 | `practiceScore`, `practiceBreakdown`, `previewSubmission` |
 | Ranking | 2,962 | Leaderboard order, ranked list, `rankOf` |
-| SeasonStandings | 3,512 | Season standings/rank/champion, points table |
+| SeasonStandings | 5,292 | Season admin, standings/rank/champion, points table |
 | Discovery | 3,033 | Player/creator profiles, recent/open feeds |
-| Settlement | 4,277 | Prize info, cancellation, finalize/void, season points |
+| Settlement | 4,914 | Contributions, top-ups, prize info, cancellation, finalize/void, season points |
 | HiddenRound | 4,813 | Hidden-round enable/reveal/status/scoring |
+| Tags | 3,913 | Tag validation, set-once fence, per-tag index and open feed |
 
 Shared structs (`Challenge`, `Season`, `Submission`, profiles,
 preview) are file-level types in `src/ArenaTypes.sol` so libraries
