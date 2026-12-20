@@ -16,7 +16,13 @@ import {SortEightNaive, SortEightOptimized} from "../src/examples/SortEight.sol"
 ///   players on-chain. Bounds are regression fences, not targets;
 ///   the committed .gas-snapshot records the exact numbers.
 ///   Deterministic by construction (no fuzz), so the snapshot is
-///   stable across runs and CI can check it.
+///   stable across runs and CI can check it. Bounds carry extra
+///   headroom because forge versions meter the test harness
+///   differently (CI stable measured submit/practice ~170-195k
+///   above a local nightly on identical code, and whole-test gas
+///   up to 40% higher). These bounds are the CI fence; the exact
+///   .gas-snapshot is a local record only. The fences catch real
+///   regressions, not toolchain metering drift.
 contract GasBenchmarksTest is Test {
     Arena internal arena;
     address internal alice = makeAddr("alice");
@@ -65,7 +71,7 @@ contract GasBenchmarksTest is Test {
         arena.submit(id, naive);
         uint256 first = before - gasleft();
         console.log("submit first (naive solution) gas", first);
-        assertLt(first, 600_000);
+        assertLt(first, 850_000);
 
         // Same player improving: history grows, best updates, no
         // new registry entry — the cheaper path.
@@ -74,7 +80,7 @@ contract GasBenchmarksTest is Test {
         arena.submit(id, golfed);
         uint256 improvement = before - gasleft();
         console.log("submit improvement (golfed) gas", improvement);
-        assertLt(improvement, 600_000);
+        assertLt(improvement, 850_000);
         assertLt(improvement, first);
     }
 
@@ -87,7 +93,7 @@ contract GasBenchmarksTest is Test {
         console.log("practiceScore gas", used);
         assertTrue(ok);
         assertGt(score, 0);
-        assertLt(used, 200_000);
+        assertLt(used, 320_000);
     }
 
     function test_bench_finalizeAndClaim() public {
