@@ -80,8 +80,8 @@ state itself, so nobody has to trust a scoreboard server.
 - [x] Third example challenge (SortEight: bubble sort vs Batcher's
       19-comparator sorting network, fuzz-proven against two
       independent sorts, 79% saved) seeded into Season 1, plus a
-      gas benchmark suite with regression bounds and a committed
-      `.gas-snapshot` CI gate — see
+      gas benchmark suite with regression bounds in CI and a
+      committed `.gas-snapshot` local record — see
       [docs/benchmarks.md](docs/benchmarks.md)
 - [x] Challenge tags: up to five canonical topic slugs per
       challenge, set once by the creator before anyone enters
@@ -99,6 +99,17 @@ state itself, so nobody has to trust a scoreboard server.
       indexer; creation, submission and the summary/roster/
       history views moved into libraries to keep Arena inside
       EIP-170 (24,071 B, twelve libraries) — see
+      [docs/cards.md](docs/cards.md)
+- [x] Season cards: `seasonCard` / `seasonCards` (batch up
+      to `MAX_CARDS`) and the `openSeasonCards` feed
+      soonest-end first — counts, standings leader and
+      lifecycle state (open / awaiting settlement / settled,
+      settled being exactly the champion-decided condition)
+      in one call; paid for in EIP-170 margin by extracting
+      the prize claim, submit registries, seed recording and
+      season entry points into their libraries and
+      internalising code constants documented numerically
+      (Arena 24,440 B, 136 B margin) — see
       [docs/cards.md](docs/cards.md)
 - [ ] Self-review checklist + public flip
 
@@ -242,8 +253,13 @@ counts (a disqualified overfitter never headlines), lifecycle
 state, season, hidden-round flag and tags — in one call, and
 `challengeCards(ids)` batches any id feed a client just paged
 (a topic, a creator, a player). `recentChallengeCards` is the
-archive, newest first. See [docs/cards.md](docs/cards.md) for
-the fields, state codes and batch bound.
+archive, newest first. Seasons render the same way:
+`openSeasonCards` is the seasons home screen soonest-end
+first, `seasonCards(ids)` batches a creator's season index,
+and a card's state (open / awaiting settlement / settled)
+says whether its leader is provisional or the decided
+champion. See [docs/cards.md](docs/cards.md) for the fields,
+state codes and batch bound.
 
 ## Try it
 
@@ -258,6 +274,7 @@ forge script script/PracticeDemo.s.sol  # dry-run, breakdown, preview, then subm
 forge script script/DiscoveryDemo.s.sol  # feeds, indexes and profiles from state alone
 forge script script/TagsDemo.s.sol  # topic archive and open-by-tag feed
 forge script script/CardsDemo.s.sol  # home screen as cards in one call
+forge script script/SeasonCardsDemo.s.sol  # seasons screen, batch, settling
 ```
 
 ## Benchmarks
