@@ -830,8 +830,7 @@ contract Arena {
         view
         returns (address creator, string memory title, uint256 endsAt, uint256 challenges, uint256 players)
     {
-        Season storage s = _season(seasonId);
-        return (s.creator, s.title, s.endsAt, s.challengeIds.length, s.players.length);
+        return SeasonStandings.seasonSummary(_season(seasonId));
     }
 
     /// @notice Attach one of your challenges to one of your seasons.
@@ -870,12 +869,7 @@ contract Arena {
         view
         returns (address[] memory page)
     {
-        address[] storage players = _season(seasonId).players;
-        uint256 count = _pageSize(players.length, offset, limit);
-        page = new address[](count);
-        for (uint256 i = 0; i < count; ++i) {
-            page[i] = players[offset + i];
-        }
+        return SeasonStandings.seasonPlayers(_season(seasonId), offset, limit);
     }
 
     /// @notice Season standings: players ranked by championship
@@ -943,12 +937,7 @@ contract Arena {
         view
         returns (uint256[] memory page)
     {
-        uint256[] storage ids = _season(seasonId).challengeIds;
-        uint256 count = _pageSize(ids.length, offset, limit);
-        page = new uint256[](count);
-        for (uint256 i = 0; i < count; ++i) {
-            page[i] = ids[offset + i];
-        }
+        return SeasonStandings.seasonChallenges(_season(seasonId), offset, limit);
     }
 
     /// @notice Number of challenges ever created.
@@ -972,9 +961,7 @@ contract Arena {
             uint256 submissions
         )
     {
-        Challenge storage c = _challenge(challengeId);
-        return
-            (c.creator, c.title, c.inputs.length, c.gasCapPerVector, c.deadline, c.leader, c.bestScore, c.submissions);
+        return Discovery.challengeSummary(_challenge(challengeId));
     }
 
     /// @notice One test vector's input and expected return hash, so
@@ -984,8 +971,7 @@ contract Arena {
         view
         returns (bytes memory input, bytes32 expectedReturnHash)
     {
-        Challenge storage c = _challenge(challengeId);
-        return (c.inputs[vector], c.expectedReturnHashes[vector]);
+        return Discovery.vector(_challenge(challengeId), vector);
     }
 
     /// @notice How many distinct players have scored on a challenge.
@@ -1006,12 +992,7 @@ contract Arena {
         view
         returns (address[] memory page)
     {
-        address[] storage sponsors = _challenge(challengeId).sponsors;
-        uint256 count = _pageSize(sponsors.length, offset, limit);
-        page = new address[](count);
-        for (uint256 i = 0; i < count; ++i) {
-            page[i] = sponsors[offset + i];
-        }
+        return Discovery.sponsors(_challenge(challengeId), offset, limit);
     }
 
     /// @notice Players in first-submission order, one page at a time.
@@ -1022,12 +1003,7 @@ contract Arena {
         view
         returns (address[] memory page)
     {
-        address[] storage players = _challenge(challengeId).players;
-        uint256 count = _pageSize(players.length, offset, limit);
-        page = new address[](count);
-        for (uint256 i = 0; i < count; ++i) {
-            page[i] = players[offset + i];
-        }
+        return Discovery.players(_challenge(challengeId), offset, limit);
     }
 
     /// @notice How many scored submissions a challenge has recorded.
@@ -1040,7 +1016,7 @@ contract Arena {
     ///   Reverts with an out-of-bounds panic for a bad index, like
     ///   any array read; use {historyCount} to bound it.
     function getSubmission(uint256 challengeId, uint256 index) external view returns (Submission memory) {
-        return _challenge(challengeId).history[index];
+        return Discovery.submission(_challenge(challengeId), index);
     }
 
     /// @notice Submission history in chronological order, paged like
@@ -1050,12 +1026,7 @@ contract Arena {
         view
         returns (Submission[] memory page)
     {
-        Submission[] storage history = _challenge(challengeId).history;
-        uint256 count = _pageSize(history.length, offset, limit);
-        page = new Submission[](count);
-        for (uint256 i = 0; i < count; ++i) {
-            page[i] = history[offset + i];
-        }
+        return Discovery.history(_challenge(challengeId), offset, limit);
     }
 
     /// @notice The leaderboard: players ranked by best score, lowest
