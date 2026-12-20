@@ -1,4 +1,4 @@
-.PHONY: build test test-invariant fmt demo deploy-local
+.PHONY: build test test-invariant fmt demo deploy-local snapshot snapshot-check
 
 build:
 	forge build
@@ -12,7 +12,17 @@ test-invariant:
 
 fmt:
 	forge fmt
-	demo:
+
+# Exact gas numbers for the benchmark suite (deterministic tests
+# only, so the snapshot is stable). Regenerate after an intended
+# gas change and commit the diff with the change.
+snapshot:
+	forge snapshot --match-contract GasBenchmarksTest --snap .gas-snapshot
+
+snapshot-check:
+	forge snapshot --match-contract GasBenchmarksTest --snap .gas-snapshot --check
+
+demo:
 	forge script script/Demo.s.sol
 	forge script script/HiddenDemo.s.sol
 	forge script script/ExamplesDemo.s.sol
