@@ -10,6 +10,7 @@ import {SeasonStandings} from "./libraries/SeasonStandings.sol";
 import {Discovery} from "./libraries/Discovery.sol";
 import {Settlement} from "./libraries/Settlement.sol";
 import {HiddenRound} from "./libraries/HiddenRound.sol";
+import {Tags} from "./libraries/Tags.sol";
 import {Challenge, Season, Submission, PlayerProfile, CreatorProfile, SubmissionPreview} from "./ArenaTypes.sol";
 
 /// @title Arena
@@ -86,6 +87,10 @@ contract Arena {
     uint8 public constant PRACTICE_VECTOR_FAILED = 5;
     uint8 public constant PRACTICE_WRONG_ANSWER = 6;
     uint8 public constant PRACTICE_RETURN_TOO_LARGE = 7;
+    /// @notice Most tags one challenge may carry. Tags are a
+    ///   discovery label, not a description; the bound keeps the
+    ///   per-tag index append in {setChallengeTags} cheap.
+    uint256 public constant MAX_TAGS = 5;
 
     Challenge[] private _challenges;
     Season[] private _seasons;
@@ -169,6 +174,12 @@ contract Arena {
     ///   per-challenge history rule.
     mapping(address player => uint256 submissions) public submissionsOf;
 
+    /// @dev Per-tag challenge index, keyed by keccak256 of the
+    ///   canonical tag slug, in tagging order. Append-only like the
+    ///   other discovery indexes: tags are set once and never
+    ///   edited, so an id once indexed under a tag stays true.
+    mapping(bytes32 tagKey => uint256[] challengeIds) private _challengesByTag;
+
     /// @dev Reentrancy mutex for {claimPrize}, the arena's only
     ///   outbound transfer. Claimable is also zeroed before paying,
     ///   so the guard is defence in depth, not the only line.
@@ -191,6 +202,7 @@ contract Arena {
     event HiddenScored(uint256 indexed challengeId, address indexed player, uint256 hiddenScore, uint256 finalScore);
     event HiddenDisqualified(uint256 indexed challengeId, address indexed player, uint8 reason, uint256 vector);
     event HiddenRoundVoided(uint256 indexed challengeId, uint256 bond, uint256 players);
+    event ChallengeTagged(uint256 indexed challengeId, string[] tags);
     event SubmissionScored(
         uint256 indexed challengeId,
         address indexed player,
@@ -252,6 +264,11 @@ contract Arena {
     error HiddenScoringIncomplete(uint256 challengeId, uint256 scored, uint256 players);
     error PlayerNotScored(uint256 challengeId, address player);
     error AlreadyHiddenScored(uint256 challengeId, address player);
+    error NoTags();
+    error TooManyTags();
+    error InvalidTag(uint256 index);
+    error DuplicateTag(uint256 index);
+    error TagsAlreadySet(uint256 challengeId);
 
     /// @notice True when `solution` is an EIP-1167 minimal proxy:
     ///   45 bytes of forwarding code around a 20-byte implementation
@@ -1292,6 +1309,41 @@ contract Arena {
         returns (uint256[] memory page, uint256 totalOpen)
     {
         return Discovery.openChallenges(_challenges, offset, limit);
+    }
+
+    /// @notice True when `tag` is a canonical tag slug: 2-24 bytes
+    ///   of lowercase letters, digits and single interior hyphens,
+    ///   starting and ending with a letter or digit. Clients check
+    ///   here before {setChallengeTags}; uppercase is invalid
+    ///   rather than folded, so one tag has exactly one spelling
+    ///   and the index never fragments across variants.
+    function isValidTag(string calldata tag) external pure returns (bool) {
+        return Tags.isValidTag(tag);
+    }
+
+    /// @notice Label a challenge with up to {MAX_TAGS} canonical
+    ///   tags ("arrays", "bit-tricks") so players can browse by
+    ///   topic from chain state alone. Creator only, set exactly
+    ///   once, and only while the challenge is still untouched:
+    ///   before the first scored submission and before the
+    ///   deadline, never on a cancelled challenge. Tags are
+    ///   immutable afterwards — a challenge cannot be relabelled
+    ///   once players have entered under the original labels, the
+    ///   same fence season attachment and hidden rounds use.
+    function setChallengeTags(uint256 challengeId, string[] calldata tags) external {
+        Tags.setTags(_challenge(challengeId), challengeId, msg.sender, tags, _challengesByTag);
+    }
+
+    /// @notice A challenge's tags in the order the creator set
+    ///   them; empty for an untagged challenge.
+    function getChallengeTags(uint256 challengeId) external view returns (string[] memory) {
+        return _challenge(challengeId).tags;
+    }
+
+    /// @notice True when a challenge carries exactly `tag`. An
+    ///   invalid or unknown tag is simply absent, never a revert.
+    function hasTag(uint256 challengeId, string calldata tag) external view returns (bool) {
+        return Tags.hasTag(_challenge(challengeId), tag);
     }
 
     /// @dev One page of a stored id list.
