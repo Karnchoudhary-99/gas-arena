@@ -428,7 +428,9 @@ contract Arena {
         c.deadline = deadline;
         c.entryFee = entryFee;
         c.prizePool = seedPool;
-        if (seedPool > 0) _recordContribution(challengeId, c, msg.sender, seedPool);
+        if (seedPool > 0) {
+            Settlement.recordContribution(challengeId, c, msg.sender, seedPool, contributionOf[challengeId]);
+        }
         for (uint256 i = 0; i < prizeSharesBps.length; ++i) {
             c.prizeSharesBps.push(prizeSharesBps[i]);
         }
@@ -760,34 +762,12 @@ contract Arena {
         return c.hiddenRevealed && c.hiddenScoredCount == c.players.length;
     }
 
-    /// @dev Record a pool contribution, registering first-time
-    ///   contributors so cancellation can refund them. The cap is
-    ///   on distinct contributors, not top-ups: a known sponsor
-    ///   may always add more, a new one past {MAX_SPONSORS} may
-    ///   not join (their money would make the cancellation refund
-    ///   loop unbounded).
-    function _recordContribution(uint256 challengeId, Challenge storage c, address contributor, uint256 amount)
-        internal
-    {
-        if (contributionOf[challengeId][contributor] == 0) {
-            if (c.sponsors.length >= MAX_SPONSORS) revert TooManySponsors(challengeId);
-            c.sponsors.push(contributor);
-        }
-        contributionOf[challengeId][contributor] += amount;
-    }
-
     /// @notice Sponsor top-up: anyone may add to a challenge's prize
     ///   pool while it is still open. The pool freezes at the
     ///   deadline so the split finalization computes is the split
     ///   players competed for.
     function addPrize(uint256 challengeId) external payable {
-        Challenge storage c = _challenge(challengeId);
-        if (msg.value == 0) revert ZeroPrize();
-        if (c.cancelled) revert ChallengeIsCancelled(challengeId);
-        if (block.timestamp > c.deadline || c.finalized) revert PrizeClosed(challengeId);
-        _recordContribution(challengeId, c, msg.sender, msg.value);
-        c.prizePool += msg.value;
-        emit PrizeAdded(challengeId, msg.sender, msg.value, c.prizePool);
+        Settlement.addPrize(challengeId, _challenge(challengeId), contributionOf[challengeId]);
     }
 
     /// @notice Prize state of a challenge. `sharesBps` is the
