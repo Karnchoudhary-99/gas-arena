@@ -5,14 +5,94 @@ import {Challenge, Season} from "../ArenaTypes.sol";
 
 /// @title SeasonStandings
 /// @notice External (delegatecall) library holding Arena's season
-///   standings ordering, single-player season rank, champion
-///   check and the points table, extracted so Arena's runtime
-///   fits EIP-170 (24,576 bytes). Ordering rules are unchanged:
-///   points, then wins, then first-score registry order.
+///   administration (create, attach, player registry), standings
+///   ordering, single-player season rank, champion check and the
+///   points table, extracted so Arena's runtime fits EIP-170
+///   (24,576 bytes). Ordering rules are unchanged: points, then
+///   wins, then first-score registry order.
 /// @dev Full NatSpec lives on the Arena wrappers, the public API.
 library SeasonStandings {
     /// @dev Mirrors Arena.MAX_PAGE.
     uint256 internal constant MAX_PAGE = 100;
+    /// @dev Mirrors Arena.MAX_TITLE_BYTES / MAX_SEASON_CHALLENGES.
+    uint256 internal constant MAX_TITLE_BYTES = 128;
+    uint256 internal constant MAX_SEASON_CHALLENGES = 64;
+
+    // Mirrors of Arena's season events/errors: same signatures, so
+    // topics and selectors match (see docs/architecture.md).
+    event SeasonCreated(uint256 indexed seasonId, address indexed creator, string title, uint256 endsAt);
+    event ChallengeAttachedToSeason(uint256 indexed seasonId, uint256 indexed challengeId);
+
+    error EmptyTitle();
+    error TitleTooLong();
+    error SeasonEndInPast();
+    error SeasonEnded(uint256 seasonId);
+    error SeasonFull(uint256 seasonId);
+    error NotSeasonCreator(uint256 seasonId);
+    error NotChallengeCreator(uint256 challengeId);
+    error ChallengeAlreadyInSeason(uint256 challengeId);
+    error ChallengeHasSubmissions(uint256 challengeId);
+    error DeadlineAfterSeasonEnd(uint256 challengeId);
+    error ChallengeIsCancelled(uint256 challengeId);
+
+    function createSeason(
+        Season[] storage seasons,
+        mapping(address => uint256[]) storage creatorSeasons,
+        address creator,
+        string calldata title,
+        uint256 endsAt
+    ) external returns (uint256 seasonId) {
+        uint256 titleBytes = bytes(title).length;
+        if (titleBytes == 0) revert EmptyTitle();
+        if (titleBytes > MAX_TITLE_BYTES) revert TitleTooLong();
+        if (endsAt <= block.timestamp) revert SeasonEndInPast();
+
+        seasonId = seasons.length;
+        Season storage s = seasons.push();
+        s.creator = creator;
+        s.title = title;
+        s.endsAt = endsAt;
+        creatorSeasons[creator].push(seasonId);
+        emit SeasonCreated(seasonId, s.creator, s.title, s.endsAt);
+    }
+
+    function attachToSeason(
+        Season storage s,
+        Challenge storage c,
+        uint256 seasonId,
+        uint256 challengeId,
+        address caller
+    ) external {
+        if (caller != s.creator) revert NotSeasonCreator(seasonId);
+        if (caller != c.creator) revert NotChallengeCreator(challengeId);
+        if (block.timestamp > s.endsAt) revert SeasonEnded(seasonId);
+        if (c.cancelled) revert ChallengeIsCancelled(challengeId);
+        if (c.inSeason) revert ChallengeAlreadyInSeason(challengeId);
+        if (c.submissions > 0) revert ChallengeHasSubmissions(challengeId);
+        // A hidden round settles at its reveal deadline, not the
+        // submission deadline, so that is what must fit the season.
+        uint256 settlesBy = c.hiddenCommitment != bytes32(0) ? c.revealDeadline : c.deadline;
+        if (settlesBy > s.endsAt) revert DeadlineAfterSeasonEnd(challengeId);
+        if (s.challengeIds.length >= MAX_SEASON_CHALLENGES) revert SeasonFull(seasonId);
+
+        c.inSeason = true;
+        c.seasonId = seasonId;
+        s.challengeIds.push(challengeId);
+        emit ChallengeAttachedToSeason(seasonId, challengeId);
+    }
+
+    /// @notice Add a player to a season's registry on their first
+    ///   scored submission in any of its challenges. Later scores
+    ///   find the index already set and keep the original
+    ///   position — registry order is the final standings
+    ///   tie-break, so it must never move.
+    function registerSeasonPlayer(Season storage s, mapping(address => uint256) storage indexPlusOne, address player)
+        external
+    {
+        if (indexPlusOne[player] != 0) return;
+        s.players.push(player);
+        indexPlusOne[player] = s.players.length; // 1-based
+    }
 
     /// @dev Entries in the page starting at `offset`: at most
     ///   `limit` (clamped to MAX_PAGE) and never past `total`.

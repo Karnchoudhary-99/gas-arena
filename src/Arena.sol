@@ -470,7 +470,7 @@ contract Arena {
             // First score in this season: join its player registry,
             // so standings include everyone who showed up — even a
             // player who never reaches the points ranks.
-            _registerSeasonPlayer(c.seasonId, msg.sender);
+            SeasonStandings.registerSeasonPlayer(_seasons[c.seasonId], _seasonPlayerIndex[c.seasonId], msg.sender);
         }
         bool personalBest = previousBest == 0 || score < previousBest;
         if (personalBest) {
@@ -885,18 +885,7 @@ contract Arena {
     ///   must have deadlines at or before it.
     /// @return seasonId The new season's id (sequential from 0).
     function createSeason(string calldata title, uint256 endsAt) external returns (uint256 seasonId) {
-        uint256 titleBytes = bytes(title).length;
-        if (titleBytes == 0) revert EmptyTitle();
-        if (titleBytes > MAX_TITLE_BYTES) revert TitleTooLong();
-        if (endsAt <= block.timestamp) revert SeasonEndInPast();
-
-        seasonId = _seasons.length;
-        Season storage s = _seasons.push();
-        s.creator = msg.sender;
-        s.title = title;
-        s.endsAt = endsAt;
-        _creatorSeasons[msg.sender].push(seasonId);
-        emit SeasonCreated(seasonId, s.creator, s.title, s.endsAt);
+        return SeasonStandings.createSeason(_seasons, _creatorSeasons, msg.sender, title, endsAt);
     }
 
     /// @notice Number of seasons ever created.
@@ -925,24 +914,7 @@ contract Arena {
     ///   so the series always settles before the season ends. A
     ///   challenge belongs to at most one season, forever.
     function attachToSeason(uint256 seasonId, uint256 challengeId) external {
-        Season storage s = _season(seasonId);
-        Challenge storage c = _challenge(challengeId);
-        if (msg.sender != s.creator) revert NotSeasonCreator(seasonId);
-        if (msg.sender != c.creator) revert NotChallengeCreator(challengeId);
-        if (block.timestamp > s.endsAt) revert SeasonEnded(seasonId);
-        if (c.cancelled) revert ChallengeIsCancelled(challengeId);
-        if (c.inSeason) revert ChallengeAlreadyInSeason(challengeId);
-        if (c.submissions > 0) revert ChallengeHasSubmissions(challengeId);
-        // A hidden round settles at its reveal deadline, not the
-        // submission deadline, so that is what must fit the season.
-        uint256 settlesBy = c.hiddenCommitment != bytes32(0) ? c.revealDeadline : c.deadline;
-        if (settlesBy > s.endsAt) revert DeadlineAfterSeasonEnd(challengeId);
-        if (s.challengeIds.length >= MAX_SEASON_CHALLENGES) revert SeasonFull(seasonId);
-
-        c.inSeason = true;
-        c.seasonId = seasonId;
-        s.challengeIds.push(challengeId);
-        emit ChallengeAttachedToSeason(seasonId, challengeId);
+        SeasonStandings.attachToSeason(_season(seasonId), _challenge(challengeId), seasonId, challengeId, msg.sender);
     }
 
     /// @notice Championship points for a finishing rank in a season
@@ -954,18 +926,6 @@ contract Arena {
     ///   Rank 0 (never scored) earns nothing.
     function pointsForRank(uint256 rank) public pure returns (uint256) {
         return SeasonStandings.pointsForRank(rank);
-    }
-
-    /// @dev Add a player to a season's registry on their first
-    ///   scored submission in any of its challenges. Later scores
-    ///   (same or another challenge) find the index already set and
-    ///   keep the original position — registry order is the final
-    ///   standings tie-break, so it must never move.
-    function _registerSeasonPlayer(uint256 seasonId, address player) internal {
-        if (_seasonPlayerIndex[seasonId][player] != 0) return;
-        Season storage s = _seasons[seasonId];
-        s.players.push(player);
-        _seasonPlayerIndex[seasonId][player] = s.players.length; // 1-based
     }
 
     /// @notice How many distinct players have scored in a season.
