@@ -77,17 +77,29 @@ contract Deploy is Script {
             ExampleChallenges.SUM_TITLE, sumInputs, sumExpected, ExampleChallenges.SUM_GAS_CAP, deadline
         );
         arena.attachToSeason(seasonId, sumId);
+        arena.setChallengeTags(sumId, _tags2("arrays", "calldata"));
 
         (bytes[] memory popInputs, bytes32[] memory popExpected) = ExampleChallenges.popCountVectors();
         popCountId = arena.createChallenge(
             ExampleChallenges.POPCOUNT_TITLE, popInputs, popExpected, ExampleChallenges.POPCOUNT_GAS_CAP, deadline
         );
         arena.attachToSeason(seasonId, popCountId);
+        arena.setChallengeTags(popCountId, _tags2("bit-tricks", "arithmetic"));
 
         (bytes[] memory sortInputs, bytes32[] memory sortExpected) = ExampleChallenges.sortVectors();
         sortId = arena.createChallenge(
             ExampleChallenges.SORT_TITLE, sortInputs, sortExpected, ExampleChallenges.SORT_GAS_CAP, deadline
         );
         arena.attachToSeason(seasonId, sortId);
+        arena.setChallengeTags(sortId, _tags2("sorting", "arrays"));
+    }
+
+    /// @dev Two-tag list for the seeded examples, so a fresh
+    ///   deployment demonstrates topic discovery (the "arrays"
+    ///   feed holds SumArray and SortEight) from block one.
+    function _tags2(string memory a, string memory b) internal pure returns (string[] memory tags) {
+        tags = new string[](2);
+        tags[0] = a;
+        tags[1] = b;
     }
 }
