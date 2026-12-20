@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.39;
+
+import {Test, console} from "forge-std/Test.sol";
+import {Arena} from "../src/Arena.sol";
+import {ExampleChallenges} from "../src/examples/ExampleChallenges.sol";
+import {SumArrayNaive, SumArrayOptimized} from "../src/examples/SumArray.sol";
+import {PopCountNaive, PopCountOptimized} from "../src/examples/PopCount.sol";
+import {SortEightNaive, SortEightOptimized} from "../src/examples/SortEight.sol";
+
+/// @notice Gas benchmarks for the arena's own operations. A gas
+///   golfing platform should know what its own transactions cost:
+///   these tests measure each lifecycle step and assert a bound
+///   with headroom, so a change that quietly makes submit or
+///   finalize much more expensive fails here instead of surprising
+///   players on-chain. Bounds are regression fences, not targets;
+///   the committed .gas-snapshot records the exact numbers.
+///   Deterministic by construction (no fuzz), so the snapshot is
+///   stable across runs and CI can check it.
+contract GasBenchmarksTest is Test {
+    Arena internal arena;
+    address internal alice = makeAddr("alice");
+    address internal bob = makeAddr("bob");
+    address internal carol = makeAddr("carol");
+
+    receive() external payable {}
+
+    function setUp() public {
+        arena = new Arena();
+        vm.deal(alice, 10 ether);
+        vm.deal(bob, 10 ether);
+        vm.deal(carol, 10 ether);
+        vm.deal(address(this), 100 ether);
+    }
+
+    function _sumChallenge() internal returns (uint256 id) {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.sumVectors();
+        id = arena.createChallenge(
+            ExampleChallenges.SUM_TITLE, inputs, expected, ExampleChallenges.SUM_GAS_CAP, block.timestamp + 1 days
+        );
+    }
+
+    function test_bench_createChallenge() public {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.sumVectors();
+        uint256 before = gasleft();
+        arena.createChallenge(
+            ExampleChallenges.SUM_TITLE, inputs, expected, ExampleChallenges.SUM_GAS_CAP, block.timestamp + 1 days
+        );
+        uint256 used = before - gasleft();
+        console.log("createChallenge (3 vectors) gas", used);
+        // Inputs are stored verbatim on-chain so any client can
+        // re-derive the challenge from state alone; the 64-element
+        // vector (~2 KB) dominates this number. Creators pay it
+        // once, players never do.
+        assertLt(used, 2_200_000);
+    }
+
+    function test_bench_submitFirstAndImprovement() public {
+        uint256 id = _sumChallenge();
+        address naive = address(new SumArrayNaive());
+        address golfed = address(new SumArrayOptimized());
+
+        vm.prank(alice);
+        uint256 before = gasleft();
+        arena.submit(id, naive);
+        uint256 first = before - gasleft();
+        console.log("submit first (naive solution) gas", first);
+        assertLt(first, 600_000);
+
+        // Same player improving: history grows, best updates, no
+        // new registry entry — the cheaper path.
+        vm.prank(alice);
+        before = gasleft();
+        arena.submit(id, golfed);
+        uint256 improvement = before - gasleft();
+        console.log("submit improvement (golfed) gas", improvement);
+        assertLt(improvement, 600_000);
+        assertLt(improvement, first);
+    }
+
+    function test_bench_practiceScore() public {
+        uint256 id = _sumChallenge();
+        address golfed = address(new SumArrayOptimized());
+        uint256 before = gasleft();
+        (bool ok, uint256 score,,) = arena.practiceScore(id, golfed);
+        uint256 used = before - gasleft();
+        console.log("practiceScore gas", used);
+        assertTrue(ok);
+        assertGt(score, 0);
+        assertLt(used, 200_000);
+    }
+
+    function test_bench_finalizeAndClaim() public {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.sumVectors();
+        uint16[] memory shares = new uint16[](3);
+        shares[0] = 5000;
+        shares[1] = 3000;
+        shares[2] = 2000;
+        uint256 id = arena.createChallenge{value: 1 ether}(
+            ExampleChallenges.SUM_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.SUM_GAS_CAP,
+            block.timestamp + 1 days,
+            0.1 ether,
+            shares
+        );
+        address naive = address(new SumArrayNaive());
+        address golfed = address(new SumArrayOptimized());
+        vm.prank(alice);
+        arena.submit{value: 0.1 ether}(id, golfed);
+        vm.prank(bob);
+        arena.submit{value: 0.1 ether}(id, naive);
+        vm.prank(carol);
+        arena.submit{value: 0.1 ether}(id, naive);
+
+        vm.warp(block.timestamp + 1 days + 1);
+        uint256 before = gasleft();
+        arena.finalize(id);
+        uint256 finalizeGas = before - gasleft();
+        console.log("finalize (3 paid ranks) gas", finalizeGas);
+        assertLt(finalizeGas, 400_000);
+
+        vm.prank(alice);
+        before = gasleft();
+        arena.claimPrize(id);
+        uint256 claimGas = before - gasleft();
+        console.log("claimPrize gas", claimGas);
+        assertLt(claimGas, 120_000);
+    }
+
+    function test_bench_leaderboardView() public {
+        uint256 id = _sumChallenge();
+        address golfed = address(new SumArrayOptimized());
+        for (uint256 i = 0; i < 10; ++i) {
+            vm.prank(address(uint160(0xB000 + i)));
+            arena.submit(id, golfed);
+        }
+        uint256 before = gasleft();
+        arena.leaderboard(id, 0, 10);
+        uint256 used = before - gasleft();
+        console.log("leaderboard(10 players) view gas", used);
+        assertLt(used, 300_000);
+    }
+
+    /// @notice The three bundled examples, scored exactly as the
+    ///   demo scores them. Ratios are asserted, not exact scores,
+    ///   so a compiler bump that shifts every score a little does
+    ///   not break the suite; the snapshot catches the drift.
+    function test_bench_exampleScores() public {
+        uint256 sumNaive = _scoreSum(address(new SumArrayNaive()));
+        uint256 sumGolf = _scoreSum(address(new SumArrayOptimized()));
+        console.log("SumArray naive/golf", sumNaive, sumGolf);
+        assertLt(sumGolf * 2, sumNaive);
+
+        uint256 popNaive = _scorePop(address(new PopCountNaive()));
+        uint256 popGolf = _scorePop(address(new PopCountOptimized()));
+        console.log("PopCount naive/golf", popNaive, popGolf);
+        assertLt(popGolf * 10, popNaive);
+
+        uint256 sortNaive = _scoreSort(address(new SortEightNaive()));
+        uint256 sortGolf = _scoreSort(address(new SortEightOptimized()));
+        console.log("SortEight naive/golf", sortNaive, sortGolf);
+        assertLt(sortGolf * 3, sortNaive);
+    }
+
+    function _scoreSum(address solution) internal returns (uint256) {
+        uint256 id = _sumChallenge();
+        vm.prank(alice);
+        return arena.submit(id, solution);
+    }
+
+    function _scorePop(address solution) internal returns (uint256) {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.popCountVectors();
+        uint256 id = arena.createChallenge(
+            ExampleChallenges.POPCOUNT_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.POPCOUNT_GAS_CAP,
+            block.timestamp + 1 days
+        );
+        vm.prank(alice);
+        return arena.submit(id, solution);
+    }
+
+    function _scoreSort(address solution) internal returns (uint256) {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.sortVectors();
+        uint256 id = arena.createChallenge(
+            ExampleChallenges.SORT_TITLE, inputs, expected, ExampleChallenges.SORT_GAS_CAP, block.timestamp + 1 days
+        );
+        vm.prank(alice);
+        return arena.submit(id, solution);
+    }
+}
