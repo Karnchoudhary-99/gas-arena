@@ -3,9 +3,13 @@
 A gas-golfing platform should publish what its own transactions
 cost. `test/GasBenchmarks.t.sol` measures each lifecycle step and
 asserts a regression bound; `.gas-snapshot` records the exact
-test gas and CI fails if it drifts (`make snapshot` regenerates
+test gas and CI fails if it drifts beyond a 15% tolerance
+(forge versions meter the test harness differently — CI stable
+measured submit/practice ~170-195k above a local nightly on
+identical code, so exact matching would fail on toolchain
+upgrades, not on real regressions). `make snapshot` regenerates
 it after an intended change, in the same PR, so gas drift is
-always a reviewed diff).
+always a reviewed diff.
 
 Numbers below are measured inside the test EVM around the call
 itself (solc 0.8.39, optimizer 200 runs — the pinned settings).

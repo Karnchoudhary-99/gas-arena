@@ -20,7 +20,7 @@ snapshot:
 	forge snapshot --match-contract GasBenchmarksTest --snap .gas-snapshot
 
 snapshot-check:
-	forge snapshot --match-contract GasBenchmarksTest --snap .gas-snapshot --check
+	forge snapshot --match-contract GasBenchmarksTest --snap .gas-snapshot --check --tolerance 15
 
 demo:
 	forge script script/Demo.s.sol

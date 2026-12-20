@@ -5,6 +5,9 @@ libs = ["lib"]
 solc_version = "0.8.39"
 optimizer = true
 optimizer_runs = 200
+# Pinned so gas metering does not shift when a forge upgrade
+# changes its default EVM version.
+evm_version = "cancun"
 
 # Gas measurement is the product here: keep the compiler settings
 # pinned so scores are reproducible across machines and CI.
