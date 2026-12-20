@@ -202,25 +202,6 @@ library Cards {
         }
     }
 
-    /// @notice The recent-seasons feed as cards: newest season
-    ///   first, paged, every lifecycle state included — the
-    ///   seasons archive screen, one call.
-    function recentSeasonCards(
-        Season[] storage seasons,
-        Challenge[] storage challenges,
-        uint256 offset,
-        uint256 limit,
-        mapping(uint256 => mapping(address => uint256)) storage pointsOf,
-        mapping(uint256 => mapping(address => uint256)) storage winsOf
-    ) external view returns (SeasonCard[] memory page) {
-        uint256 total = seasons.length;
-        uint256 count = _pageSize(total, offset, limit);
-        page = new SeasonCard[](count);
-        for (uint256 i = 0; i < count; ++i) {
-            page[i] = _seasonCard(seasons, challenges, total - 1 - offset - i, pointsOf, winsOf);
-        }
-    }
-
     /// @dev Render one season. State is derived, never stored:
     ///   open while the season has not ended, then awaiting
     ///   settlement until every attached challenge has
@@ -252,10 +233,9 @@ library Cards {
                 ++card.openChallenges;
             }
         }
-        card.championDecided = block.timestamp > s.endsAt && card.finalizedChallenges == card.challenges;
         if (block.timestamp <= s.endsAt) {
             card.state = SEASON_CARD_OPEN;
-        } else if (card.championDecided) {
+        } else if (card.finalizedChallenges == card.challenges) {
             card.state = SEASON_CARD_SETTLED;
         } else {
             card.state = SEASON_CARD_AWAITING_SETTLEMENT;
@@ -268,17 +248,18 @@ library Cards {
         // earliest-registered player keeps a full tie.
         mapping(address => uint256) storage points = pointsOf[seasonId];
         mapping(address => uint256) storage wins = winsOf[seasonId];
+        uint256 leaderWins;
         for (uint256 i = 0; i < s.players.length; ++i) {
             address player = s.players[i];
             uint256 playerPoints = points[player];
             uint256 playerWins = wins[player];
             if (
                 card.leader == address(0) || playerPoints > card.leaderPoints
-                    || (playerPoints == card.leaderPoints && playerWins > card.leaderWins)
+                    || (playerPoints == card.leaderPoints && playerWins > leaderWins)
             ) {
                 card.leader = player;
                 card.leaderPoints = playerPoints;
-                card.leaderWins = playerWins;
+                leaderWins = playerWins;
             }
         }
     }

@@ -225,10 +225,10 @@ struct ChallengeCard {
 ///   season yet; before any challenge finalizes the leader is
 ///   simply the first scorer, on zero points, exactly as
 ///   {Arena-seasonChampion} reports the provisional leader.
-///   `championDecided` mirrors that call's `decided`: the season
-///   has ended and every attached challenge has finalized, so
-///   the leader can no longer move. `state` is one of Arena's
-///   SEASON_CARD_* codes: open, awaiting settlement, settled.
+///   `state` is one of Arena's SEASON_CARD_* codes: open,
+///   awaiting settlement, settled — settled is exactly
+///   seasonChampion's `decided` (season ended, every attached
+///   challenge finalized), so the leader can no longer move.
 struct SeasonCard {
     uint256 id;
     address creator;
@@ -245,8 +245,6 @@ struct SeasonCard {
     uint256 players;
     address leader;
     uint256 leaderPoints;
-    uint256 leaderWins;
-    bool championDecided;
     uint8 state;
 }
 

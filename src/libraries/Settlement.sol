@@ -284,4 +284,18 @@ library Settlement {
         if (!ok) revert TransferFailed();
         emit PrizeClaimed(challengeId, msg.sender, amount);
     }
+
+    /// @notice Record a creator's seed pool at challenge
+    ///   creation (msg.value, possibly zero) and announce it.
+    ///   Delegatecall preserves msg.sender/msg.value, so the
+    ///   contributor and amount are Arena's caller's.
+    function recordSeed(
+        uint256 challengeId,
+        Challenge[] storage challenges,
+        mapping(uint256 => mapping(address => uint256)) storage contributionOf
+    ) external {
+        if (msg.value == 0) return;
+        _recordContribution(challengeId, challenges[challengeId], msg.sender, msg.value, contributionOf[challengeId]);
+        emit PrizeAdded(challengeId, msg.sender, msg.value, msg.value);
+    }
 }

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.39;
 
-import {Challenge, Submission} from "../ArenaTypes.sol";
+import {Challenge, Submission, Season} from "../ArenaTypes.sol";
 import {BytecodeGate} from "./BytecodeGate.sol";
 import {VectorMeasure} from "./VectorMeasure.sol";
+import {SeasonStandings} from "./SeasonStandings.sol";
 
 /// @title Scoring
 /// @notice External (delegatecall) library holding Arena's
@@ -44,9 +45,9 @@ library Scoring {
     error WrongEntryFee(uint256 expected, uint256 sent);
 
     /// @notice Gate, measure and record one submission.
-    ///   `firstSubmission` tells Arena to join the player (and
-    ///   season) registries it owns; keeping those mappings out
-    ///   of this call is what keeps the frame compilable.
+    ///   `firstSubmission` tells {afterSubmit} to join the
+    ///   player (and season) registries; keeping those mappings
+    ///   out of this call is what keeps the frame compilable.
     function submit(
         uint256 challengeId,
         Challenge storage c,
@@ -105,8 +106,9 @@ library Scoring {
         if (firstSubmission) {
             // First scored submission: join the player registry.
             // best is only ever written with a positive score, so
-            // zero reliably means "not registered yet". Arena
-            // joins its own registries on the returned flag.
+            // zero reliably means "not registered yet".
+            // {afterSubmit} joins the arena-wide registries on
+            // the returned flag.
             c.players.push(msg.sender);
         }
         bool personalBest = firstSubmission || score < previousBest;
@@ -136,5 +138,29 @@ library Scoring {
             );
 
         emit SubmissionScored(challengeId, msg.sender, solution, solution.codehash, score, personalBest, newLeader);
+    }
+
+    /// @notice Arena-side registries after a scored submission:
+    ///   the player's submission count always, and on a first
+    ///   submission the player-challenge index plus the season
+    ///   player registry, so standings include everyone who
+    ///   showed up — even a player who never reaches the points
+    ///   ranks. Separate frame from {submit}: its parameter list
+    ///   plus these mappings overflow the stack in one function.
+    function afterSubmit(
+        uint256 challengeId,
+        Challenge storage c,
+        bool firstSubmission,
+        Season[] storage seasons,
+        mapping(address => uint256[]) storage playerChallenges,
+        mapping(uint256 => mapping(address => uint256)) storage seasonPlayerIndex,
+        mapping(address => uint256) storage submissionsOf
+    ) external {
+        submissionsOf[msg.sender] += 1;
+        if (!firstSubmission) return;
+        playerChallenges[msg.sender].push(challengeId);
+        if (c.inSeason) {
+            SeasonStandings.registerSeasonPlayer(seasons[c.seasonId], seasonPlayerIndex[c.seasonId], msg.sender);
+        }
     }
 }

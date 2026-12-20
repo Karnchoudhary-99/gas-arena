@@ -34,6 +34,15 @@ library SeasonStandings {
     error ChallengeHasSubmissions(uint256 challengeId);
     error DeadlineAfterSeasonEnd(uint256 challengeId);
     error ChallengeIsCancelled(uint256 challengeId);
+    error UnknownSeason(uint256 seasonId);
+    error UnknownChallenge(uint256 challengeId);
+
+    /// @dev Storage pointer to a season, reverting for unknown
+    ///   ids so every entry point reports them the same way.
+    function _season(Season[] storage seasons, uint256 seasonId) internal view returns (Season storage s) {
+        if (seasonId >= seasons.length) revert UnknownSeason(seasonId);
+        s = seasons[seasonId];
+    }
 
     function createSeason(
         Season[] storage seasons,
@@ -57,14 +66,16 @@ library SeasonStandings {
     }
 
     function attachToSeason(
-        Season storage s,
-        Challenge storage c,
+        Season[] storage seasons,
+        Challenge[] storage challenges,
         uint256 seasonId,
-        uint256 challengeId,
-        address caller
+        uint256 challengeId
     ) external {
-        if (caller != s.creator) revert NotSeasonCreator(seasonId);
-        if (caller != c.creator) revert NotChallengeCreator(challengeId);
+        Season storage s = _season(seasons, seasonId);
+        if (challengeId >= challenges.length) revert UnknownChallenge(challengeId);
+        Challenge storage c = challenges[challengeId];
+        if (msg.sender != s.creator) revert NotSeasonCreator(seasonId);
+        if (msg.sender != c.creator) revert NotChallengeCreator(challengeId);
         if (block.timestamp > s.endsAt) revert SeasonEnded(seasonId);
         if (c.cancelled) revert ChallengeIsCancelled(challengeId);
         if (c.inSeason) revert ChallengeAlreadyInSeason(challengeId);
@@ -104,12 +115,23 @@ library SeasonStandings {
     }
 
     function seasonStandings(
+        Season[] storage seasons,
+        uint256 seasonId,
+        uint256 offset,
+        uint256 limit,
+        mapping(uint256 => mapping(address => uint256)) storage pointsOf,
+        mapping(uint256 => mapping(address => uint256)) storage winsOf
+    ) external view returns (address[] memory players, uint256[] memory points, uint256[] memory wins) {
+        return _standingsPage(_season(seasons, seasonId), offset, limit, pointsOf[seasonId], winsOf[seasonId]);
+    }
+
+    function _standingsPage(
         Season storage s,
         uint256 offset,
         uint256 limit,
         mapping(address => uint256) storage pointsOf,
         mapping(address => uint256) storage winsOf
-    ) external view returns (address[] memory players, uint256[] memory points, uint256[] memory wins) {
+    ) internal view returns (address[] memory players, uint256[] memory points, uint256[] memory wins) {
         uint256 total = s.players.length;
         uint256 count = _pageSize(total, offset, limit);
         players = new address[](count);
@@ -182,12 +204,23 @@ library SeasonStandings {
     }
 
     function seasonRankOf(
+        Season[] storage seasons,
+        uint256 seasonId,
+        address player,
+        mapping(uint256 => mapping(address => uint256)) storage pointsOf,
+        mapping(uint256 => mapping(address => uint256)) storage winsOf,
+        mapping(uint256 => mapping(address => uint256)) storage playerIndex
+    ) external view returns (uint256 rank, uint256 points, uint256 wins, uint256 gapToLeader) {
+        return _rankOf(_season(seasons, seasonId), player, pointsOf[seasonId], winsOf[seasonId], playerIndex[seasonId]);
+    }
+
+    function _rankOf(
         Season storage s,
         address player,
         mapping(address => uint256) storage pointsOf,
         mapping(address => uint256) storage winsOf,
         mapping(address => uint256) storage playerIndex
-    ) external view returns (uint256 rank, uint256 points, uint256 wins, uint256 gapToLeader) {
+    ) internal view returns (uint256 rank, uint256 points, uint256 wins, uint256 gapToLeader) {
         uint256 indexPlusOne = playerIndex[player];
         if (indexPlusOne == 0) return (0, 0, 0, 0);
         points = pointsOf[player];
@@ -219,11 +252,21 @@ library SeasonStandings {
     }
 
     function seasonChampion(
+        Season[] storage seasons,
+        uint256 seasonId,
+        Challenge[] storage challenges,
+        mapping(uint256 => mapping(address => uint256)) storage pointsOf,
+        mapping(uint256 => mapping(address => uint256)) storage winsOf
+    ) external view returns (address champion, uint256 points, bool decided) {
+        return _champion(_season(seasons, seasonId), challenges, pointsOf[seasonId], winsOf[seasonId]);
+    }
+
+    function _champion(
         Season storage s,
         Challenge[] storage challenges,
         mapping(address => uint256) storage pointsOf,
         mapping(address => uint256) storage winsOf
-    ) external view returns (address champion, uint256 points, bool decided) {
+    ) internal view returns (address champion, uint256 points, bool decided) {
         decided = block.timestamp > s.endsAt;
         for (uint256 i = 0; decided && i < s.challengeIds.length; ++i) {
             if (!challenges[s.challengeIds[i]].finalized) decided = false;
@@ -249,21 +292,28 @@ library SeasonStandings {
 
     /// @notice Season summary: creator, title, end time, and how
     ///   many challenges and players it holds so far.
-    function seasonSummary(Season storage s)
+    function seasonSummary(Season[] storage seasons, uint256 seasonId)
         external
         view
         returns (address creator, string memory title, uint256 endsAt, uint256 challenges, uint256 players)
     {
+        Season storage s = _season(seasons, seasonId);
         return (s.creator, s.title, s.endsAt, s.challengeIds.length, s.players.length);
+    }
+
+    /// @notice How many distinct players have scored in a season.
+    function seasonPlayerCount(Season[] storage seasons, uint256 seasonId) external view returns (uint256) {
+        return _season(seasons, seasonId).players.length;
     }
 
     /// @notice Season players in first-score order, paged;
     ///   empty past the end, limit clamped.
-    function seasonPlayers(Season storage s, uint256 offset, uint256 limit)
+    function seasonPlayers(Season[] storage seasons, uint256 seasonId, uint256 offset, uint256 limit)
         external
         view
         returns (address[] memory page)
     {
+        Season storage s = _season(seasons, seasonId);
         uint256 count = _pageSize(s.players.length, offset, limit);
         page = new address[](count);
         for (uint256 i = 0; i < count; ++i) {
@@ -273,11 +323,12 @@ library SeasonStandings {
 
     /// @notice A season's challenges in attach order, paged like
     ///   {seasonPlayers}.
-    function seasonChallenges(Season storage s, uint256 offset, uint256 limit)
+    function seasonChallenges(Season[] storage seasons, uint256 seasonId, uint256 offset, uint256 limit)
         external
         view
         returns (uint256[] memory page)
     {
+        Season storage s = _season(seasons, seasonId);
         uint256 count = _pageSize(s.challengeIds.length, offset, limit);
         page = new uint256[](count);
         for (uint256 i = 0; i < count; ++i) {

@@ -331,7 +331,7 @@ contract HiddenVectorsTest is Test {
         vm.warp(deadline + 1);
         _reveal(id);
         vm.expectEmit(true, true, false, true);
-        emit Arena.HiddenDisqualified(id, bob, arena.DQ_CODE_CHANGED(), 0);
+        emit Arena.HiddenDisqualified(id, bob, 1, 0);
         assertFalse(arena.scoreHidden(id, bob));
         assertTrue(arena.disqualifiedOf(id, bob));
     }
