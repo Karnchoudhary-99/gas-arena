@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.39;
 
-import {Challenge, Season} from "../ArenaTypes.sol";
+import {Challenge, Season, ClaimLock} from "../ArenaTypes.sol";
 import {Ranking} from "./Ranking.sol";
 import {SeasonStandings} from "./SeasonStandings.sol";
 
@@ -9,7 +9,8 @@ import {SeasonStandings} from "./SeasonStandings.sol";
 /// @notice External (delegatecall) library holding Arena's prize
 ///   pool and settlement: contribution recording, sponsor
 ///   top-ups, prize info, cancellation refunds, finalization
-///   (including the hidden-round void) and season-points awards.
+///   (including the hidden-round void), season-points awards
+///   and prize claims.
 ///   Extracted so Arena's runtime fits EIP-170 (24,576 bytes).
 ///   Delegatecall preserves msg.sender, so creator checks here
 ///   see the original caller, and events emitted here carry
@@ -30,6 +31,7 @@ library Settlement {
     );
     event HiddenRoundVoided(uint256 indexed challengeId, uint256 bond, uint256 players);
     event PrizeAdded(uint256 indexed challengeId, address indexed sponsor, uint256 amount, uint256 prizePool);
+    event PrizeClaimed(uint256 indexed challengeId, address indexed player, uint256 amount);
 
     error ChallengeClosed(uint256 challengeId);
     error ChallengeNotEnded(uint256 challengeId);
@@ -42,6 +44,10 @@ library Settlement {
     error ZeroPrize();
     error PrizeClosed(uint256 challengeId);
     error TooManySponsors(uint256 challengeId);
+    error UnknownChallenge(uint256 challengeId);
+    error NothingToClaim(uint256 challengeId);
+    error TransferFailed();
+    error ReentrantClaim();
 
     /// @notice Record a pool contribution, registering first-time
     ///   contributors so cancellation can refund them. The cap is
@@ -251,5 +257,31 @@ library Settlement {
             if (i == 0) seasonWins[ranked[i]] += 1;
             emit SeasonPointsAwarded(seasonId, challengeId, ranked[i], i + 1, points);
         }
+    }
+
+    /// @notice Withdraw the caller's claimable balance for a
+    ///   challenge. Checks-effects-interactions: the balance is
+    ///   zeroed before the transfer and the mutex guards
+    ///   reentry, so a claiming contract cannot collect twice.
+    ///   A failed transfer reverts the whole call, restoring
+    ///   the balance for a later retry. Delegatecall preserves
+    ///   msg.sender, so the claimer is Arena's caller and the
+    ///   ETH leaves Arena's balance.
+    function claim(
+        Challenge[] storage challenges,
+        uint256 challengeId,
+        mapping(uint256 => mapping(address => uint256)) storage claimableOf,
+        ClaimLock storage lock
+    ) external {
+        if (challengeId >= challenges.length) revert UnknownChallenge(challengeId);
+        uint256 amount = claimableOf[challengeId][msg.sender];
+        if (amount == 0) revert NothingToClaim(challengeId);
+        if (lock.locked) revert ReentrantClaim();
+        lock.locked = true;
+        claimableOf[challengeId][msg.sender] = 0;
+        (bool ok,) = msg.sender.call{value: amount}("");
+        lock.locked = false;
+        if (!ok) revert TransferFailed();
+        emit PrizeClaimed(challengeId, msg.sender, amount);
     }
 }

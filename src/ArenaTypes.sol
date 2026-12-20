@@ -249,3 +249,13 @@ struct SeasonCard {
     bool championDecided;
     uint8 state;
 }
+
+/// @notice Reentrancy mutex for Arena.claimPrize, the arena's
+///   only outbound transfer. A struct so the Settlement library
+///   can take it as a storage parameter (a bare bool cannot be
+///   passed by storage reference to an external library).
+///   Claimable is also zeroed before paying, so the guard is
+///   defence in depth, not the only line.
+struct ClaimLock {
+    bool locked;
+}

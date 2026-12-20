@@ -21,7 +21,8 @@ import {
     PlayerProfile,
     CreatorProfile,
     SubmissionPreview,
-    ChallengeCard
+    ChallengeCard,
+    ClaimLock
 } from "./ArenaTypes.sol";
 
 /// @title Arena
@@ -207,10 +208,8 @@ contract Arena {
     ///   edited, so an id once indexed under a tag stays true.
     mapping(bytes32 tagKey => uint256[] challengeIds) private _challengesByTag;
 
-    /// @dev Reentrancy mutex for {claimPrize}, the arena's only
-    ///   outbound transfer. Claimable is also zeroed before paying,
-    ///   so the guard is defence in depth, not the only line.
-    bool private _claimLock;
+    /// @dev Reentrancy mutex for {claimPrize} (see ClaimLock).
+    ClaimLock private _claimLock;
 
     event ChallengeCreated(
         uint256 indexed challengeId, address indexed creator, string title, uint256 vectors, uint256 deadline
@@ -782,16 +781,7 @@ contract Arena {
     ///   itself fails the whole call reverts and the balance is
     ///   restored for a later retry.
     function claimPrize(uint256 challengeId) external {
-        _challenge(challengeId);
-        uint256 amount = claimableOf[challengeId][msg.sender];
-        if (amount == 0) revert NothingToClaim(challengeId);
-        if (_claimLock) revert ReentrantClaim();
-        _claimLock = true;
-        claimableOf[challengeId][msg.sender] = 0;
-        (bool ok,) = msg.sender.call{value: amount}("");
-        _claimLock = false;
-        if (!ok) revert TransferFailed();
-        emit PrizeClaimed(challengeId, msg.sender, amount);
+        Settlement.claim(_challenges, challengeId, claimableOf, _claimLock);
     }
 
     /// @notice Open a season: a named series of your challenges
