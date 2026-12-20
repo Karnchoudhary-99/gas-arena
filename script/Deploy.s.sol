@@ -6,7 +6,7 @@ import {Arena} from "../src/Arena.sol";
 import {ExampleChallenges} from "../src/examples/ExampleChallenges.sol";
 
 /// @notice Deploy the arena, optionally seeding Season 1 with the
-///   two bundled example challenges (free entry, no prize pool —
+///   bundled example challenges (free entry, no prize pool —
 ///   seeding money is a deliberate, separate act).
 ///
 ///   Local anvil:
@@ -26,7 +26,7 @@ contract Deploy is Script {
 
     error InvalidWindow(uint256 challengeDays, uint256 seasonDays);
 
-    function run() external returns (Arena arena, uint256 seasonId, uint256 sumId, uint256 popCountId) {
+    function run() external returns (Arena arena, uint256 seasonId, uint256 sumId, uint256 popCountId, uint256 sortId) {
         bool seed = vm.envOr("SEED_EXAMPLES", true);
         uint256 challengeDays = vm.envOr("CHALLENGE_DAYS", uint256(7));
         uint256 seasonDays = vm.envOr("SEASON_DAYS", uint256(14));
@@ -37,7 +37,7 @@ contract Deploy is Script {
         } else {
             vm.startBroadcast();
         }
-        (arena, seasonId, sumId, popCountId) = deploy(seed, challengeDays, seasonDays);
+        (arena, seasonId, sumId, popCountId, sortId) = deploy(seed, challengeDays, seasonDays);
         vm.stopBroadcast();
 
         console.log("Arena deployed at", address(arena));
@@ -46,6 +46,7 @@ contract Deploy is Script {
             console.log("season id", seasonId);
             console.log("SumArray challenge id", sumId);
             console.log("PopCount challenge id", popCountId);
+            console.log("SortEight challenge id", sortId);
         } else {
             console.log("seeded examples: none (SEED_EXAMPLES=false)");
         }
@@ -56,7 +57,7 @@ contract Deploy is Script {
     ///   Unseeded ids come back as type(uint256).max.
     function deploy(bool seed, uint256 challengeDays, uint256 seasonDays)
         public
-        returns (Arena arena, uint256 seasonId, uint256 sumId, uint256 popCountId)
+        returns (Arena arena, uint256 seasonId, uint256 sumId, uint256 popCountId, uint256 sortId)
     {
         if (seed && (challengeDays == 0 || seasonDays < challengeDays)) {
             revert InvalidWindow(challengeDays, seasonDays);
@@ -65,7 +66,8 @@ contract Deploy is Script {
         seasonId = NONE;
         sumId = NONE;
         popCountId = NONE;
-        if (!seed) return (arena, seasonId, sumId, popCountId);
+        sortId = NONE;
+        if (!seed) return (arena, seasonId, sumId, popCountId, sortId);
 
         seasonId = arena.createSeason("Season 1", block.timestamp + seasonDays * 1 days);
         uint256 deadline = block.timestamp + challengeDays * 1 days;
@@ -81,5 +83,11 @@ contract Deploy is Script {
             ExampleChallenges.POPCOUNT_TITLE, popInputs, popExpected, ExampleChallenges.POPCOUNT_GAS_CAP, deadline
         );
         arena.attachToSeason(seasonId, popCountId);
+
+        (bytes[] memory sortInputs, bytes32[] memory sortExpected) = ExampleChallenges.sortVectors();
+        sortId = arena.createChallenge(
+            ExampleChallenges.SORT_TITLE, sortInputs, sortExpected, ExampleChallenges.SORT_GAS_CAP, deadline
+        );
+        arena.attachToSeason(seasonId, sortId);
     }
 }
