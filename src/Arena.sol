@@ -8,6 +8,7 @@ import {Practice} from "./libraries/Practice.sol";
 import {Ranking} from "./libraries/Ranking.sol";
 import {SeasonStandings} from "./libraries/SeasonStandings.sol";
 import {Discovery} from "./libraries/Discovery.sol";
+import {Settlement} from "./libraries/Settlement.sol";
 import {Challenge, Season, Submission, PlayerProfile, CreatorProfile, SubmissionPreview} from "./ArenaTypes.sol";
 
 /// @title Arena
@@ -846,22 +847,7 @@ contract Arena {
         view
         returns (uint256 entryFee, uint256 prizePool, bool finalized, uint16[] memory sharesBps)
     {
-        Challenge storage c = _challenge(challengeId);
-        sharesBps = _effectiveShares(c);
-        return (c.entryFee, c.prizePool, c.finalized, sharesBps);
-    }
-
-    /// @dev Stored shares, or winner-take-all when none were stored.
-    function _effectiveShares(Challenge storage c) internal view returns (uint16[] memory shares) {
-        if (c.prizeSharesBps.length == 0) {
-            shares = new uint16[](1);
-            shares[0] = 10_000; // == BPS, as a literal to avoid a truncating cast
-            return shares;
-        }
-        shares = new uint16[](c.prizeSharesBps.length);
-        for (uint256 i = 0; i < shares.length; ++i) {
-            shares[i] = c.prizeSharesBps[i];
-        }
+        return Settlement.getPrizeInfo(_challenge(challengeId));
     }
 
     /// @notice Cancel your challenge before anyone has entered:
@@ -883,30 +869,9 @@ contract Arena {
     ///   its season (swap-and-pop), so the season champion is
     ///   never left waiting on a challenge that will not settle.
     function cancelChallenge(uint256 challengeId) external {
-        Challenge storage c = _challenge(challengeId);
-        if (msg.sender != c.creator) revert NotChallengeCreator(challengeId);
-        if (c.cancelled) revert ChallengeIsCancelled(challengeId);
-        if (block.timestamp > c.deadline) revert ChallengeClosed(challengeId);
-        if (c.submissions > 0) revert ChallengeHasSubmissions(challengeId);
-
-        c.cancelled = true;
-        for (uint256 i = 0; i < c.sponsors.length; ++i) {
-            address contributor = c.sponsors[i];
-            claimableOf[challengeId][contributor] += contributionOf[challengeId][contributor];
-        }
-        if (c.hiddenBond > 0) claimableOf[challengeId][c.creator] += c.hiddenBond;
-        if (c.inSeason) {
-            uint256[] storage ids = _seasons[c.seasonId].challengeIds;
-            for (uint256 i = 0; i < ids.length; ++i) {
-                if (ids[i] == challengeId) {
-                    ids[i] = ids[ids.length - 1];
-                    ids.pop();
-                    break;
-                }
-            }
-            c.inSeason = false;
-        }
-        emit ChallengeCancelled(challengeId, c.prizePool, c.hiddenBond);
+        Settlement.cancelChallenge(
+            challengeId, _challenge(challengeId), claimableOf[challengeId], contributionOf[challengeId], _seasons
+        );
     }
 
     /// @notice Whether a challenge was cancelled before entries
@@ -933,7 +898,7 @@ contract Arena {
     ///   Integer-division dust goes to rank 1, so claimable always
     ///   sums to the pool to the wei. If the challenge belongs to a
     ///   season, championship points land in the same call (see
-    ///   {_awardSeasonPoints}) — one settlement moment for prizes
+    ///   the season-points award) — one settlement moment for prizes
     ///   and standings alike, and the once-only flag above is what
     ///   makes double-awarding impossible. With no players at all the
     ///   pool is claimable by the creator — entry fees cannot exist
@@ -942,101 +907,17 @@ contract Arena {
     ///   up a challenge nobody entered.
     function finalize(uint256 challengeId) external {
         Challenge storage c = _challenge(challengeId);
-        if (c.cancelled) revert ChallengeIsCancelled(challengeId);
-        if (block.timestamp <= c.deadline) revert ChallengeNotEnded(challengeId);
-        if (c.finalized) revert AlreadyFinalized(challengeId);
-        if (c.hiddenCommitment != bytes32(0) && !c.hiddenRevealed) {
-            // The hidden round is part of the rules players entered
-            // under: before the reveal deadline finalization waits,
-            // after it the challenge voids rather than crowning a
-            // public-only winner the creator chose by withholding.
-            if (block.timestamp <= c.revealDeadline) revert HiddenNotRevealed(challengeId);
-            _voidHiddenRound(challengeId, c);
-            return;
-        }
-        if (c.hiddenRevealed && c.hiddenScoredCount != c.players.length) {
-            revert HiddenScoringIncomplete(challengeId, c.hiddenScoredCount, c.players.length);
-        }
-        c.finalized = true;
-        // Reveal happened and the field is settled: the creator's
-        // bond comes back as a claimable balance, win or lose.
-        if (c.hiddenBond > 0) claimableOf[challengeId][c.creator] += c.hiddenBond;
-
-        uint256 pool = c.prizePool;
-        (address[] memory ranked,) = Ranking.ranked(
-            c, bestOf[challengeId], finalScoreOf[challengeId], disqualifiedOf[challengeId], _bestSeq[challengeId]
+        Settlement.finalize(
+            challengeId,
+            c,
+            claimableOf[challengeId],
+            bestOf[challengeId],
+            finalScoreOf[challengeId],
+            disqualifiedOf[challengeId],
+            _bestSeq[challengeId],
+            seasonPointsOf[c.seasonId],
+            seasonWinsOf[c.seasonId]
         );
-        if (ranked.length == 0) {
-            if (pool > 0) claimableOf[challengeId][c.creator] += pool;
-            emit ChallengeFinalized(challengeId, pool, 0);
-            return;
-        }
-
-        uint16[] memory shares = _effectiveShares(c);
-        uint256 paidRanks = ranked.length < shares.length ? ranked.length : shares.length;
-        uint256 filledBps = 0;
-        for (uint256 i = 0; i < paidRanks; ++i) {
-            filledBps += shares[i];
-        }
-        uint256 assigned = 0;
-        for (uint256 i = 0; i < paidRanks; ++i) {
-            uint256 amount = (pool * shares[i]) / filledBps;
-            claimableOf[challengeId][ranked[i]] += amount;
-            assigned += amount;
-        }
-        // Dust from the divisions above: rank 1 takes the remainder
-        // so no wei is stranded in the arena.
-        if (assigned < pool) claimableOf[challengeId][ranked[0]] += pool - assigned;
-        if (c.inSeason) _awardSeasonPoints(c.seasonId, challengeId, ranked);
-        emit ChallengeFinalized(challengeId, pool, paidRanks);
-    }
-
-    /// @dev Void a challenge whose hidden vectors were never
-    ///   revealed: no winner, no season points. Entry fees go back
-    ///   to the players who paid them, the creator's reveal bond
-    ///   splits equally among the players (dust to the first), and
-    ///   the rest of the pool — seed and sponsor money — returns
-    ///   to the creator, the same sponsor risk as a challenge
-    ///   nobody entered. With no players, pool and bond both
-    ///   return to the creator. Everything lands as claimable
-    ///   balances; nobody is pushed ETH.
-    function _voidHiddenRound(uint256 challengeId, Challenge storage c) internal {
-        c.finalized = true;
-        c.hiddenVoided = true;
-        uint256 pool = c.prizePool;
-        uint256 bond = c.hiddenBond;
-        uint256 players = c.players.length;
-        if (players == 0) {
-            if (pool + bond > 0) claimableOf[challengeId][c.creator] += pool + bond;
-        } else {
-            uint256 bondShare = bond / players;
-            for (uint256 i = 0; i < players; ++i) {
-                claimableOf[challengeId][c.players[i]] += c.entryFee + bondShare;
-            }
-            claimableOf[challengeId][c.players[0]] += bond - bondShare * players;
-            uint256 creatorShare = pool - c.entryFee * players;
-            if (creatorShare > 0) claimableOf[challengeId][c.creator] += creatorShare;
-        }
-        emit HiddenRoundVoided(challengeId, bond, players);
-        emit ChallengeFinalized(challengeId, pool, 0);
-    }
-
-    /// @dev Award championship points for a finalized season
-    ///   challenge: the top {MAX_POINTS_RANK} finishers in final
-    ///   leaderboard order earn {pointsForRank}, rank 1 also counts
-    ///   a win. Called only from {finalize}, whose once-only flag
-    ///   guarantees a challenge can never award twice. Points are
-    ///   awarded whether or not the challenge carried a prize pool
-    ///   — a free challenge is worth the same championship points
-    ///   as a paid one.
-    function _awardSeasonPoints(uint256 seasonId, uint256 challengeId, address[] memory ranked) internal {
-        uint256 scoring = ranked.length < MAX_POINTS_RANK ? ranked.length : MAX_POINTS_RANK;
-        for (uint256 i = 0; i < scoring; ++i) {
-            uint256 points = pointsForRank(i + 1);
-            seasonPointsOf[seasonId][ranked[i]] += points;
-            if (i == 0) seasonWinsOf[seasonId][ranked[i]] += 1;
-            emit SeasonPointsAwarded(seasonId, challengeId, ranked[i], i + 1, points);
-        }
     }
 
     /// @notice Withdraw your prize for a finalized challenge.
