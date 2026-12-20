@@ -6,6 +6,16 @@ One script, `script/Deploy.s.sol`, deploys the `Arena` contract and
 Seeding money is deliberately not part of deployment: prize pools are
 funded afterwards with `addPrize`, by a human who meant to.
 
+Arena's feature clusters live in external libraries
+(`src/libraries/`, see [architecture.md](architecture.md)) so its
+runtime fits EIP-170. You do not deploy or link them by hand:
+Foundry detects the link references, deploys each library first
+(via CREATE2, so addresses are deterministic per bytecode), links
+Arena against them, and records every deployment in the broadcast
+file. A broadcast therefore sends nine creation transactions —
+eight libraries, then Arena — before the seeding calls. The same
+automatic linking applies in tests and demo simulations.
+
 ## Local walkthrough (anvil)
 
 ```bash
@@ -66,12 +76,29 @@ forge script script/Deploy.s.sol --rpc-url $RPC_URL --broadcast
 Broadcast receipts land in `broadcast/` (also gitignored) — record
 the arena address from the script output wherever you publish it.
 
-Verify the source so players can read what scores them:
+Verify the source so players can read what scores them. Arena's
+bytecode contains library link placeholders filled with the deployed
+library addresses, so verification needs those addresses: read them
+from `broadcast/Deploy.s.sol/<chain-id>/run-latest.json` (one CREATE2
+entry per library) and pass each with `--libraries`:
 
 ```bash
 forge verify-contract $ARENA src/Arena.sol:Arena \
-  --rpc-url $RPC_URL --etherscan-api-key $ETHERSCAN_API_KEY
+  --rpc-url $RPC_URL --etherscan-api-key $ETHERSCAN_API_KEY \
+  --libraries src/libraries/BytecodeGate.sol:BytecodeGate:$BYTECODE_GATE \
+  --libraries src/libraries/VectorMeasure.sol:VectorMeasure:$VECTOR_MEASURE \
+  --libraries src/libraries/Practice.sol:Practice:$PRACTICE \
+  --libraries src/libraries/Ranking.sol:Ranking:$RANKING \
+  --libraries src/libraries/SeasonStandings.sol:SeasonStandings:$SEASON_STANDINGS \
+  --libraries src/libraries/Discovery.sol:Discovery:$DISCOVERY \
+  --libraries src/libraries/Settlement.sol:Settlement:$SETTLEMENT \
+  --libraries src/libraries/HiddenRound.sol:HiddenRound:$HIDDEN_ROUND
 ```
+
+Verify each library the same way (`forge verify-contract
+$RANKING src/libraries/Ranking.sol:Ranking ...`, noting Practice,
+Discovery, Settlement and HiddenRound themselves link against other
+libraries in the set, so they take `--libraries` flags too).
 
 Compiler settings are pinned in `foundry.toml` (solc 0.8.39,
 optimizer 200 runs), so verification needs no extra flags and gas
