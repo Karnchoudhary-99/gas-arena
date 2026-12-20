@@ -11,6 +11,7 @@ import {Discovery} from "./libraries/Discovery.sol";
 import {Settlement} from "./libraries/Settlement.sol";
 import {HiddenRound} from "./libraries/HiddenRound.sol";
 import {Tags} from "./libraries/Tags.sol";
+import {Scoring} from "./libraries/Scoring.sol";
 import {Challenge, Season, Submission, PlayerProfile, CreatorProfile, SubmissionPreview} from "./ArenaTypes.sol";
 
 /// @title Arena
@@ -458,66 +459,28 @@ contract Arena {
     ///   solution that never scored.
     /// @return score Total measured gas across all vectors.
     function submit(uint256 challengeId, address solution) external payable returns (uint256 score) {
-        Challenge storage c = _challenge(challengeId);
-        if (c.cancelled) revert ChallengeIsCancelled(challengeId);
-        if (block.timestamp > c.deadline) revert ChallengeClosed(challengeId);
-        if (solution.code.length == 0) revert SolutionNotContract();
-        if (solution.code.length > MAX_SOLUTION_BYTES) revert SolutionTooLarge(solution.code.length);
-        if (isMinimalProxy(solution)) revert ProxySolution();
-        uint8 forbidden = forbiddenOpcode(solution);
-        if (forbidden != 0) revert ForbiddenOpcode(forbidden);
-        uint256 expectedFee = bestOf[challengeId][msg.sender] == 0 ? c.entryFee : 0;
-        if (msg.value != expectedFee) revert WrongEntryFee(expectedFee, msg.value);
-
-        uint256 vectors = c.inputs.length;
-        for (uint256 i = 0; i < vectors; ++i) {
-            score += VectorMeasure.runVector(c, solution, i);
-        }
-
-        if (msg.value > 0) c.prizePool += msg.value;
-        c.submissions += 1;
-        uint256 previousBest = bestOf[challengeId][msg.sender];
-        if (previousBest == 0) {
-            // First scored submission: join the player registry.
-            // bestOf is only ever written with a positive score, so
-            // zero reliably means "not registered yet".
-            c.players.push(msg.sender);
-            _playerChallenges[msg.sender].push(challengeId);
-        }
+        bool firstSubmission;
+        (score, firstSubmission) = Scoring.submit(
+            challengeId,
+            _challenge(challengeId),
+            solution,
+            bestOf[challengeId],
+            bestSolutionOf[challengeId],
+            bestCodeHashOf[challengeId],
+            _bestSeq[challengeId]
+        );
         submissionsOf[msg.sender] += 1;
-        if (previousBest == 0 && c.inSeason) {
-            // First score in this season: join its player registry,
-            // so standings include everyone who showed up — even a
-            // player who never reaches the points ranks.
-            SeasonStandings.registerSeasonPlayer(_seasons[c.seasonId], _seasonPlayerIndex[c.seasonId], msg.sender);
+        if (firstSubmission) {
+            _playerChallenges[msg.sender].push(challengeId);
+            Challenge storage c = _challenges[challengeId];
+            if (c.inSeason) {
+                // First score in this season: join its player
+                // registry, so standings include everyone who
+                // showed up — even a player who never reaches
+                // the points ranks.
+                SeasonStandings.registerSeasonPlayer(_seasons[c.seasonId], _seasonPlayerIndex[c.seasonId], msg.sender);
+            }
         }
-        bool personalBest = previousBest == 0 || score < previousBest;
-        if (personalBest) {
-            bestOf[challengeId][msg.sender] = score;
-            _bestSeq[challengeId][msg.sender] = c.submissions;
-            bestSolutionOf[challengeId][msg.sender] = solution;
-            bestCodeHashOf[challengeId][msg.sender] = solution.codehash;
-        }
-        bool newLeader = c.leader == address(0) || score < c.bestScore;
-        if (newLeader) {
-            c.leader = msg.sender;
-            c.bestScore = score;
-        }
-
-        c.history
-            .push(
-                Submission({
-                    player: msg.sender,
-                    solution: solution,
-                    codeHash: solution.codehash,
-                    score: score,
-                    timestamp: uint64(block.timestamp),
-                    personalBest: personalBest,
-                    newLeader: newLeader
-                })
-            );
-
-        emit SubmissionScored(challengeId, msg.sender, solution, solution.codehash, score, personalBest, newLeader);
     }
 
     /// @notice Dry-run a solution against a challenge's public
