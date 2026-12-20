@@ -215,3 +215,45 @@ struct ChallengeCard {
     bool hasHiddenRound;
     string[] tags;
 }
+
+/// @notice One season as a client renders it in a list: the
+///   season-level twin of {ChallengeCard}, so a seasons screen
+///   needs no per-field stitching either. `leader` is the top of
+///   the standings order (points, then wins, then first-score
+///   registry order — the same order {Arena-seasonStandings}
+///   returns) and is zero only when nobody has scored in the
+///   season yet; before any challenge finalizes the leader is
+///   simply the first scorer, on zero points, exactly as
+///   {Arena-seasonChampion} reports the provisional leader.
+///   `state` is one of Arena's SEASON_CARD_* codes: open,
+///   awaiting settlement, settled — settled is exactly
+///   seasonChampion's `decided` (season ended, every attached
+///   challenge finalized), so the leader can no longer move.
+struct SeasonCard {
+    uint256 id;
+    address creator;
+    string title;
+    uint256 endsAt;
+    uint256 challenges;
+    /// @dev Attached challenges still accepting submissions
+    ///   (not cancelled/finalized, deadline not passed) — the
+    ///   same open rule a challenge card reports.
+    uint256 openChallenges;
+    /// @dev Attached challenges already settled (finalized,
+    ///   voided included: a void settles through finalize).
+    uint256 finalizedChallenges;
+    uint256 players;
+    address leader;
+    uint256 leaderPoints;
+    uint8 state;
+}
+
+/// @notice Reentrancy mutex for Arena.claimPrize, the arena's
+///   only outbound transfer. A struct so the Settlement library
+///   can take it as a storage parameter (a bare bool cannot be
+///   passed by storage reference to an external library).
+///   Claimable is also zeroed before paying, so the guard is
+///   defence in depth, not the only line.
+struct ClaimLock {
+    bool locked;
+}

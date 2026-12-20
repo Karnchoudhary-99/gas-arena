@@ -21,7 +21,9 @@ import {
     PlayerProfile,
     CreatorProfile,
     SubmissionPreview,
-    ChallengeCard
+    ChallengeCard,
+    ClaimLock,
+    SeasonCard
 } from "./ArenaTypes.sol";
 
 /// @title Arena
@@ -53,14 +55,17 @@ contract Arena {
     ///   contributor in one call, so the bound keeps that loop's
     ///   cost predictable; existing contributors may always top up.
     uint256 public constant MAX_SPONSORS = 64;
-    /// @notice Basis-point denominator for prize shares (10000 = 100%).
-    uint256 public constant BPS = 10_000;
+    /// @dev Basis-point denominator for prize shares
+    ///   (10000 = 100%). Internal: a universal constant needs no
+    ///   getter eating EIP-170 margin.
+    uint256 internal constant BPS = 10_000;
     /// @notice Most challenges one season may hold. Standings and
     ///   finalization walk season state, so the bound keeps every
     ///   season operation's cost predictable forever.
     uint256 public constant MAX_SEASON_CHALLENGES = 64;
-    /// @notice Deepest finishing rank that earns season points.
-    uint256 public constant MAX_POINTS_RANK = 10;
+    /// @dev Deepest finishing rank that earns season points
+    ///   (the {pointsForRank} table is the public record).
+    uint256 internal constant MAX_POINTS_RANK = 10;
     /// @notice Largest per-vector gas cap a creator may set.
     ///   Without a ceiling a challenge could demand more gas per
     ///   vector than a block holds, making every submission
@@ -74,35 +79,41 @@ contract Arena {
     ///   unbounded code would make the anti-cheat bytecode scan in
     ///   {submit} unbounded too — the cap keeps both honest.
     uint256 public constant MAX_SOLUTION_BYTES = 24_576;
-    /// @notice Longest reveal window a hidden round may set after
-    ///   the submission deadline. Bounds how long prizes and season
-    ///   settlement can wait on a creator's reveal.
-    uint256 public constant MAX_REVEAL_WINDOW = 30 days;
-    /// @notice {HiddenDisqualified} reason: the best solution's code
+    /// @dev Longest reveal window a hidden round may set after
+    ///   the submission deadline (30 days, documented in
+    ///   docs/hidden-vectors.md). Bounds how long prizes and
+    ///   season settlement can wait on a creator's reveal.
+    uint256 internal constant MAX_REVEAL_WINDOW = 30 days;
+    /// @dev {HiddenDisqualified} reason codes, documented
+    ///   numerically in docs/hidden-vectors.md; internal so the
+    ///   getters do not eat the EIP-170 margin the season cards
+    ///   need (the CARD_* precedent). 1: the best solution's code
     ///   changed after it scored on the public vectors.
-    uint8 public constant DQ_CODE_CHANGED = 1;
-    /// @notice {HiddenDisqualified} reason: the best solution failed
+    uint8 internal constant DQ_CODE_CHANGED = 1;
+    /// @dev 2: the best solution failed
     ///   a hidden vector (wrong answer, revert, gas cap, oversized
     ///   return — the failing vector index is in the event).
-    uint8 public constant DQ_VECTOR_FAILED = 2;
-    /// @notice {practiceScore} failure codes. 0 means the solution
+    uint8 internal constant DQ_VECTOR_FAILED = 2;
+    /// @dev {practiceScore} failure codes, documented
+    ///   numerically in docs/practice.md; internal for the same
+    ///   EIP-170 reason as the DQ codes. 0 means the solution
     ///   passed every public vector; 1-4 are bytecode-gate
     ///   rejections (the same gate {submit} applies, reported
     ///   instead of reverting); 5-7 are per-vector failures and
     ///   `failedVector` names the vector that stopped the run.
-    uint8 public constant PRACTICE_OK = 0;
-    uint8 public constant PRACTICE_NOT_CONTRACT = 1;
-    uint8 public constant PRACTICE_TOO_LARGE = 2;
-    uint8 public constant PRACTICE_PROXY = 3;
-    uint8 public constant PRACTICE_FORBIDDEN_OPCODE = 4;
-    uint8 public constant PRACTICE_VECTOR_FAILED = 5;
-    uint8 public constant PRACTICE_WRONG_ANSWER = 6;
-    uint8 public constant PRACTICE_RETURN_TOO_LARGE = 7;
+    uint8 internal constant PRACTICE_OK = 0;
+    uint8 internal constant PRACTICE_NOT_CONTRACT = 1;
+    uint8 internal constant PRACTICE_TOO_LARGE = 2;
+    uint8 internal constant PRACTICE_PROXY = 3;
+    uint8 internal constant PRACTICE_FORBIDDEN_OPCODE = 4;
+    uint8 internal constant PRACTICE_VECTOR_FAILED = 5;
+    uint8 internal constant PRACTICE_WRONG_ANSWER = 6;
+    uint8 internal constant PRACTICE_RETURN_TOO_LARGE = 7;
     /// @notice Most tags one challenge may carry. Tags are a
     ///   discovery label, not a description; the bound keeps the
     ///   per-tag index append in {setChallengeTags} cheap.
     uint256 public constant MAX_TAGS = 5;
-    /// @notice Most cards one {challengeCards} batch returns.
+    /// @notice Most cards one {challengeCards}/{seasonCards} batch returns.
     ///   Feeds page at {MAX_PAGE} ids, but a card carries title
     ///   and tags, so the batch bound is tighter; clients page
     ///   the id feed and batch each page.
@@ -118,6 +129,15 @@ contract Arena {
     uint8 internal constant CARD_FINALIZED = 2;
     uint8 internal constant CARD_CANCELLED = 3;
     uint8 internal constant CARD_VOIDED = 4;
+    /// @dev {SeasonCard} state codes (documented in
+    ///   docs/cards.md; internal for the same EIP-170 reason).
+    ///   Derived at read time, never stored: open until the
+    ///   season ends, then awaiting settlement until every
+    ///   attached challenge has finalized, then settled — the
+    ///   condition {seasonChampion} calls decided.
+    uint8 internal constant SEASON_CARD_OPEN = 0;
+    uint8 internal constant SEASON_CARD_AWAITING_SETTLEMENT = 1;
+    uint8 internal constant SEASON_CARD_SETTLED = 2;
 
     Challenge[] private _challenges;
     Season[] private _seasons;
@@ -207,10 +227,8 @@ contract Arena {
     ///   edited, so an id once indexed under a tag stays true.
     mapping(bytes32 tagKey => uint256[] challengeIds) private _challengesByTag;
 
-    /// @dev Reentrancy mutex for {claimPrize}, the arena's only
-    ///   outbound transfer. Claimable is also zeroed before paying,
-    ///   so the guard is defence in depth, not the only line.
-    bool private _claimLock;
+    /// @dev Reentrancy mutex for {claimPrize} (see ClaimLock).
+    ClaimLock private _claimLock;
 
     event ChallengeCreated(
         uint256 indexed challengeId, address indexed creator, string title, uint256 vectors, uint256 deadline
@@ -351,8 +369,8 @@ contract Arena {
     ///   history, but nobody should trust that address to still
     ///   be the solution that earned it.
     function verifySubmissionCode(uint256 challengeId, uint256 index) external view returns (bool) {
-        Submission storage s = _challenge(challengeId).history[index];
-        return s.solution.codehash == s.codeHash;
+        Submission storage sub = _challenge(challengeId).history[index];
+        return sub.solution.codehash == sub.codeHash;
     }
 
     /// @notice The hash a creator registers for a vector whose correct
@@ -406,12 +424,7 @@ contract Arena {
             _challenges, title, inputs, expectedReturnHashes, gasCapPerVector, deadline, entryFee, prizeSharesBps
         );
         _creatorChallenges[msg.sender].push(challengeId);
-        if (msg.value > 0) {
-            Settlement.recordContribution(
-                challengeId, _challenges[challengeId], msg.sender, msg.value, contributionOf[challengeId]
-            );
-            emit PrizeAdded(challengeId, msg.sender, msg.value, msg.value);
-        }
+        Settlement.recordSeed(challengeId, _challenges, contributionOf);
     }
 
     /// @notice Score a deployed solution contract against a challenge.
@@ -439,18 +452,15 @@ contract Arena {
             bestCodeHashOf[challengeId],
             _bestSeq[challengeId]
         );
-        submissionsOf[msg.sender] += 1;
-        if (firstSubmission) {
-            _playerChallenges[msg.sender].push(challengeId);
-            Challenge storage c = _challenges[challengeId];
-            if (c.inSeason) {
-                // First score in this season: join its player
-                // registry, so standings include everyone who
-                // showed up — even a player who never reaches
-                // the points ranks.
-                SeasonStandings.registerSeasonPlayer(_seasons[c.seasonId], _seasonPlayerIndex[c.seasonId], msg.sender);
-            }
-        }
+        Scoring.afterSubmit(
+            challengeId,
+            _challenges[challengeId],
+            firstSubmission,
+            _seasons,
+            _playerChallenges,
+            _seasonPlayerIndex,
+            submissionsOf
+        );
     }
 
     /// @notice Dry-run a solution against a challenge's public
@@ -546,7 +556,7 @@ contract Arena {
         pure
         returns (bytes32)
     {
-        return HiddenRound.hiddenCommitmentFor(inputs, expectedReturnHashes, salt);
+        return keccak256(abi.encode(inputs, expectedReturnHashes, salt));
     }
 
     /// @notice Add a hidden-vector round to your challenge: commit
@@ -569,10 +579,7 @@ contract Arena {
     /// @param revealDeadline Last moment {revealHiddenVectors} may
     ///   be called.
     function enableHiddenRound(uint256 challengeId, bytes32 commitment, uint256 revealDeadline) external payable {
-        Challenge storage c = _challenge(challengeId);
-        HiddenRound.enableHiddenRound(
-            challengeId, c, commitment, revealDeadline, c.inSeason ? _seasons[c.seasonId].endsAt : 0
-        );
+        HiddenRound.enableHiddenRound(challengeId, _challenge(challengeId), commitment, revealDeadline, _seasons);
     }
 
     /// @notice Hidden-round state in one call: whether a round is
@@ -685,16 +692,6 @@ contract Arena {
         );
     }
 
-    /// @dev True when a hidden round has fully settled the field:
-    ///   revealed, and every player hidden-scored. Only then do
-    ///   the leaderboard, {rankOf} and {finalize} switch from
-    ///   public scores to final scores — the board flips once,
-    ///   atomically, instead of mixing public and final scores
-    ///   while scoring is still in progress.
-    function _hiddenComplete(Challenge storage c) internal view returns (bool) {
-        return c.hiddenRevealed && c.hiddenScoredCount == c.players.length;
-    }
-
     /// @notice Sponsor top-up: anyone may add to a challenge's prize
     ///   pool while it is still open. The pool freezes at the
     ///   deadline so the split finalization computes is the split
@@ -792,16 +789,7 @@ contract Arena {
     ///   itself fails the whole call reverts and the balance is
     ///   restored for a later retry.
     function claimPrize(uint256 challengeId) external {
-        _challenge(challengeId);
-        uint256 amount = claimableOf[challengeId][msg.sender];
-        if (amount == 0) revert NothingToClaim(challengeId);
-        if (_claimLock) revert ReentrantClaim();
-        _claimLock = true;
-        claimableOf[challengeId][msg.sender] = 0;
-        (bool ok,) = msg.sender.call{value: amount}("");
-        _claimLock = false;
-        if (!ok) revert TransferFailed();
-        emit PrizeClaimed(challengeId, msg.sender, amount);
+        Settlement.claim(_challenges, challengeId, claimableOf, _claimLock);
     }
 
     /// @notice Open a season: a named series of your challenges
@@ -830,7 +818,7 @@ contract Arena {
         view
         returns (address creator, string memory title, uint256 endsAt, uint256 challenges, uint256 players)
     {
-        return SeasonStandings.seasonSummary(_season(seasonId));
+        return SeasonStandings.seasonSummary(_seasons, seasonId);
     }
 
     /// @notice Attach one of your challenges to one of your seasons.
@@ -843,7 +831,7 @@ contract Arena {
     ///   so the series always settles before the season ends. A
     ///   challenge belongs to at most one season, forever.
     function attachToSeason(uint256 seasonId, uint256 challengeId) external {
-        SeasonStandings.attachToSeason(_season(seasonId), _challenge(challengeId), seasonId, challengeId, msg.sender);
+        SeasonStandings.attachToSeason(_seasons, _challenges, seasonId, challengeId);
     }
 
     /// @notice Championship points for a finishing rank in a season
@@ -859,7 +847,7 @@ contract Arena {
 
     /// @notice How many distinct players have scored in a season.
     function seasonPlayerCount(uint256 seasonId) external view returns (uint256) {
-        return _season(seasonId).players.length;
+        return SeasonStandings.seasonPlayerCount(_seasons, seasonId);
     }
 
     /// @notice Season players in first-score order, paged like
@@ -869,7 +857,7 @@ contract Arena {
         view
         returns (address[] memory page)
     {
-        return SeasonStandings.seasonPlayers(_season(seasonId), offset, limit);
+        return SeasonStandings.seasonPlayers(_seasons, seasonId, offset, limit);
     }
 
     /// @notice Season standings: players ranked by championship
@@ -887,9 +875,7 @@ contract Arena {
         view
         returns (address[] memory players, uint256[] memory points, uint256[] memory wins)
     {
-        return SeasonStandings.seasonStandings(
-            _season(seasonId), offset, limit, seasonPointsOf[seasonId], seasonWinsOf[seasonId]
-        );
+        return SeasonStandings.seasonStandings(_seasons, seasonId, offset, limit, seasonPointsOf, seasonWinsOf);
     }
 
     /// @notice One player's season standing without reading the
@@ -905,9 +891,8 @@ contract Arena {
         view
         returns (uint256 rank, uint256 points, uint256 wins, uint256 gapToLeader)
     {
-        return SeasonStandings.seasonRankOf(
-            _season(seasonId), player, seasonPointsOf[seasonId], seasonWinsOf[seasonId], _seasonPlayerIndex[seasonId]
-        );
+        return
+            SeasonStandings.seasonRankOf(_seasons, seasonId, player, seasonPointsOf, seasonWinsOf, _seasonPlayerIndex);
     }
 
     /// @notice The season champion: standings leader once the title
@@ -918,9 +903,7 @@ contract Arena {
     ///   must not crown anyone. A decided season nobody scored in
     ///   has champion `address(0)`.
     function seasonChampion(uint256 seasonId) external view returns (address champion, uint256 points, bool decided) {
-        return SeasonStandings.seasonChampion(
-            _season(seasonId), _challenges, seasonPointsOf[seasonId], seasonWinsOf[seasonId]
-        );
+        return SeasonStandings.seasonChampion(_seasons, seasonId, _challenges, seasonPointsOf, seasonWinsOf);
     }
 
     /// @notice Which season a challenge belongs to, if any.
@@ -937,7 +920,7 @@ contract Arena {
         view
         returns (uint256[] memory page)
     {
-        return SeasonStandings.seasonChallenges(_season(seasonId), offset, limit);
+        return SeasonStandings.seasonChallenges(_seasons, seasonId, offset, limit);
     }
 
     /// @notice Number of challenges ever created.
@@ -1308,6 +1291,40 @@ contract Arena {
         return Cards.recentCards(_challenges, offset, limit, bestOf, finalScoreOf, disqualifiedOf, _bestSeq);
     }
 
+    /// @notice One season as a card: title, end time, attached
+    ///   challenges (open and finalized counts), players, the
+    ///   standings leader with points, and lifecycle state —
+    ///   everything a
+    ///   seasons list draws, in one call instead of stitching
+    ///   {getSeason}, {seasonStandings} and {seasonChampion}
+    ///   together per id. The leader is the top of the standings
+    ///   order; until the state is settled it is provisional
+    ///   (the first scorer leads on zero points before anything
+    ///   finalizes). State codes: 0 open, 1 awaiting settlement,
+    ///   2 settled (champion decided).
+    function seasonCard(uint256 seasonId) external view returns (SeasonCard memory) {
+        return Cards.seasonCard(_seasons, _challenges, seasonId, seasonPointsOf, seasonWinsOf);
+    }
+
+    /// @notice Season cards for a batch of ids, in the order
+    ///   asked — the call a client makes after paging a creator's
+    ///   season index ({getCreatorSeasons}). At most {MAX_CARDS}
+    ///   ids; an unknown id reverts the whole batch.
+    function seasonCards(uint256[] calldata ids) external view returns (SeasonCard[] memory) {
+        return Cards.seasonCards(_seasons, _challenges, ids, seasonPointsOf, seasonWinsOf);
+    }
+
+    /// @notice The open-seasons feed as cards: seasons that have
+    ///   not ended yet, soonest end first, paged, with the total
+    ///   open count — the seasons home screen in one call.
+    function openSeasonCards(uint256 offset, uint256 limit)
+        external
+        view
+        returns (SeasonCard[] memory page, uint256 totalOpen)
+    {
+        return Cards.openSeasonCards(_seasons, _challenges, offset, limit, seasonPointsOf, seasonWinsOf);
+    }
+
     /// @dev One page of a stored id list.
     function _pageIds(uint256[] storage ids, uint256 offset, uint256 limit)
         internal
@@ -1319,13 +1336,6 @@ contract Arena {
         for (uint256 i = 0; i < count; ++i) {
             page[i] = ids[offset + i];
         }
-    }
-
-    /// @dev Strict ranking order: lower score first, earlier best
-    ///   breaks a tie. Sequence numbers are unique per challenge, so
-    ///   the order is total — no two players ever compare equal.
-    function _ranksBefore(uint256 scoreA, uint256 seqA, uint256 scoreB, uint256 seqB) internal pure returns (bool) {
-        return scoreA < scoreB || (scoreA == scoreB && seqA < seqB);
     }
 
     /// @dev Entries in the page starting at `offset`: at most `limit`
@@ -1342,12 +1352,5 @@ contract Arena {
     function _challenge(uint256 challengeId) internal view returns (Challenge storage c) {
         if (challengeId >= _challenges.length) revert UnknownChallenge(challengeId);
         c = _challenges[challengeId];
-    }
-
-    /// @dev Storage pointer to a season, reverting for unknown ids
-    ///   so every entry point reports them the same way.
-    function _season(uint256 seasonId) internal view returns (Season storage s) {
-        if (seasonId >= _seasons.length) revert UnknownSeason(seasonId);
-        s = _seasons[seasonId];
     }
 }

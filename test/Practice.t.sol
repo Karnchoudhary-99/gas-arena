@@ -73,7 +73,7 @@ contract PracticeTest is Test {
         assertTrue(passes);
         assertGt(practice, 0);
         assertEq(failedVector, type(uint256).max);
-        assertEq(failure, arena.PRACTICE_OK());
+        assertEq(failure, 0);
         // The dry run is the measurement: submitting the same code
         // records exactly the practice score.
         vm.prank(alice);
@@ -109,7 +109,7 @@ contract PracticeTest is Test {
         assertFalse(passes);
         assertEq(score, 0);
         assertEq(failedVector, type(uint256).max);
-        assertEq(failure, arena.PRACTICE_NOT_CONTRACT());
+        assertEq(failure, 1);
     }
 
     function testPracticeReportsTooLarge() public {
@@ -120,7 +120,7 @@ contract PracticeTest is Test {
         (bool passes,, uint256 failedVector, uint8 failure) = arena.practiceScore(challengeId, _etch(code));
         assertFalse(passes);
         assertEq(failedVector, type(uint256).max);
-        assertEq(failure, arena.PRACTICE_TOO_LARGE());
+        assertEq(failure, 2);
     }
 
     function testPracticeReportsProxy() public {
@@ -134,14 +134,14 @@ contract PracticeTest is Test {
         }
         (bool passes,,, uint8 failure) = arena.practiceScore(challengeId, clone);
         assertFalse(passes);
-        assertEq(failure, arena.PRACTICE_PROXY());
+        assertEq(failure, 3);
     }
 
     function testPracticeReportsForbiddenOpcode() public {
         address forwarder = _etch(abi.encodePacked(RETURNS_SIX, hex"f4"));
         (bool passes,,, uint8 failure) = arena.practiceScore(challengeId, forwarder);
         assertFalse(passes);
-        assertEq(failure, arena.PRACTICE_FORBIDDEN_OPCODE());
+        assertEq(failure, 4);
     }
 
     function testPracticeReportsWrongAnswerVector() public {
@@ -150,7 +150,7 @@ contract PracticeTest is Test {
             arena.practiceScore(challengeId, address(wrong));
         assertFalse(passes);
         assertEq(failedVector, 1);
-        assertEq(failure, arena.PRACTICE_WRONG_ANSWER());
+        assertEq(failure, 6);
         // Partial sum covers both vectors' measured gas: it is
         // diagnostic, and must be positive, not a silent zero.
         assertGt(partialScore, 0);
@@ -161,7 +161,7 @@ contract PracticeTest is Test {
         (bool passes,, uint256 failedVector, uint8 failure) = arena.practiceScore(challengeId, address(reverting));
         assertFalse(passes);
         assertEq(failedVector, 0);
-        assertEq(failure, arena.PRACTICE_VECTOR_FAILED());
+        assertEq(failure, 5);
     }
 
     function testPracticeReportsOversizedReturn() public {
@@ -169,7 +169,7 @@ contract PracticeTest is Test {
         (bool passes,, uint256 failedVector, uint8 failure) = arena.practiceScore(challengeId, address(huge));
         assertFalse(passes);
         assertEq(failedVector, 0);
-        assertEq(failure, arena.PRACTICE_RETURN_TOO_LARGE());
+        assertEq(failure, 7);
     }
 
     function testPracticeWorksAfterDeadlineAndOnCancelled() public {
@@ -196,11 +196,11 @@ contract PracticeTest is Test {
     function testBreakdownSumsToPracticeScore() public view {
         (uint8 failure, uint8[] memory vectorFailures, uint256[] memory gasUsed) =
             arena.practiceBreakdown(challengeId, address(naive));
-        assertEq(failure, arena.PRACTICE_OK());
+        assertEq(failure, 0);
         assertEq(vectorFailures.length, 2);
         assertEq(gasUsed.length, 2);
-        assertEq(vectorFailures[0], arena.PRACTICE_OK());
-        assertEq(vectorFailures[1], arena.PRACTICE_OK());
+        assertEq(vectorFailures[0], 0);
+        assertEq(vectorFailures[1], 0);
         assertGt(gasUsed[0], 0);
         assertGt(gasUsed[1], 0);
         (, uint256 score,,) = arena.practiceScore(challengeId, address(naive));
@@ -213,9 +213,9 @@ contract PracticeTest is Test {
         SecondVectorWrong wrong = new SecondVectorWrong();
         (uint8 failure, uint8[] memory vectorFailures, uint256[] memory gasUsed) =
             arena.practiceBreakdown(challengeId, address(wrong));
-        assertEq(failure, arena.PRACTICE_WRONG_ANSWER());
-        assertEq(vectorFailures[0], arena.PRACTICE_OK());
-        assertEq(vectorFailures[1], arena.PRACTICE_WRONG_ANSWER());
+        assertEq(failure, 6);
+        assertEq(vectorFailures[0], 0);
+        assertEq(vectorFailures[1], 6);
         assertGt(gasUsed[0], 0);
         assertGt(gasUsed[1], 0);
     }
@@ -223,7 +223,7 @@ contract PracticeTest is Test {
     function testBreakdownGateFailureRunsNoVectors() public view {
         (uint8 failure, uint8[] memory vectorFailures, uint256[] memory gasUsed) =
             arena.practiceBreakdown(challengeId, alice);
-        assertEq(failure, arena.PRACTICE_NOT_CONTRACT());
+        assertEq(failure, 1);
         assertEq(vectorFailures.length, 0);
         assertEq(gasUsed.length, 0);
     }
@@ -302,7 +302,7 @@ contract PracticeTest is Test {
         PracticeReverting reverting = new PracticeReverting();
         SubmissionPreview memory preview = arena.previewSubmission(paidId, alice, address(reverting));
         assertFalse(preview.passes);
-        assertEq(preview.failure, arena.PRACTICE_VECTOR_FAILED());
+        assertEq(preview.failure, 5);
         assertTrue(preview.submittable);
         assertEq(preview.entryFeeDue, 0.1 ether);
         assertEq(preview.wouldRank, 0);

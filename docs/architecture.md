@@ -22,26 +22,35 @@ encode/decode at every call site eats the saving.)
 
 After the split Arena was **23,158 bytes**; season admin, prize
 top-ups and challenge tags have since joined their libraries,
-and the challenge-card views took three more extractions —
+the challenge-card views took three more extractions —
 submission (`Scoring`), creation (`Creation`) and the
-summary/roster/history/season reads — leaving Arena at
-**24,071 bytes** (505 bytes of margin) across twelve
-libraries, every one far under the limit:
+summary/roster/history/season reads — and the season-card
+views took the prize claim (`Settlement.claim`), the submit
+registries (`Scoring.afterSubmit`), seed recording
+(`Settlement.recordSeed`), season entry points by id
+(`SeasonStandings`), plus internalising the code constants
+documented numerically (`PRACTICE_*`, `DQ_*`, `BPS`,
+`MAX_POINTS_RANK`, `MAX_REVEAL_WINDOW` — getters for values
+the docs already state as numbers). Arena is now
+**24,440 bytes** (136 bytes of margin) across twelve
+libraries, every one far under the limit. That margin is
+deliberately thin but guarded: the next feature starts with
+another extraction, not with spending it.
 
 | Contract | Runtime (B) | Holds |
 | --- | ---: | --- |
-| Arena | 24,071 | State, claim, wrappers |
+| Arena | 24,440 | State, wrappers |
 | BytecodeGate | 1,401 | Minimal-proxy + forbidden-opcode gate, `inspectSolution` |
 | VectorMeasure | 969 | The measured `staticcall` behind every score |
 | Practice | 3,132 | `practiceScore`, `practiceBreakdown`, `previewSubmission` |
 | Ranking | 2,962 | Leaderboard order, ranked list, `rankOf` |
-| SeasonStandings | 6,194 | Season admin, standings/rank/champion, points table, season views |
+| SeasonStandings | 6,635 | Season admin, standings/rank/champion, points table, season views |
 | Discovery | 5,083 | Player/creator profiles, recent/open feeds, summary/vector/roster/history reads |
-| Settlement | 4,914 | Contributions, top-ups, prize info, cancellation, finalize/void, season points |
-| HiddenRound | 4,813 | Hidden-round enable/reveal/status/scoring |
+| Settlement | 5,521 | Contributions, seed, top-ups, prize info, cancellation, finalize/void, season points, claims |
+| HiddenRound | 4,562 | Hidden-round enable/reveal/status/scoring |
 | Tags | 3,913 | Tag validation, set-once fence, per-tag index and open feed |
-| Cards | 4,233 | Challenge cards: single, batch, open/recent card feeds |
-| Scoring | 1,980 | Submission gate, measured scoring, best/leader/history writes |
+| Cards | 6,615 | Challenge cards (single, batch, open/recent feeds), season cards (single, batch, open feed) |
+| Scoring | 2,363 | Submission gate, measured scoring, best/leader/history writes, submit registries |
 | Creation | 2,443 | Challenge creation validation and storage |
 
 Shared structs (`Challenge`, `Season`, `Submission`, profiles,

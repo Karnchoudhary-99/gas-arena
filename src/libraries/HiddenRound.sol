@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.39;
 
-import {Challenge} from "../ArenaTypes.sol";
+import {Challenge, Season} from "../ArenaTypes.sol";
 import {VectorMeasure} from "./VectorMeasure.sol";
 
 /// @title HiddenRound
@@ -58,8 +58,10 @@ library HiddenRound {
         return limit < remaining ? limit : remaining;
     }
 
+    /// @dev The commitment formula, shared by reveal here and
+    ///   Arena.hiddenCommitmentFor (inlined there for size).
     function hiddenCommitmentFor(bytes[] memory inputs, bytes32[] memory expectedReturnHashes, bytes32 salt)
-        public
+        internal
         pure
         returns (bytes32)
     {
@@ -71,7 +73,7 @@ library HiddenRound {
         Challenge storage c,
         bytes32 commitment,
         uint256 revealDeadline,
-        uint256 seasonEndsAt
+        Season[] storage seasons
     ) external {
         if (msg.sender != c.creator) revert NotChallengeCreator(challengeId);
         if (c.cancelled) revert ChallengeIsCancelled(challengeId);
@@ -83,7 +85,7 @@ library HiddenRound {
         if (revealDeadline <= c.deadline || revealDeadline > c.deadline + MAX_REVEAL_WINDOW) {
             revert RevealDeadlineInvalid(challengeId);
         }
-        if (c.inSeason && revealDeadline > seasonEndsAt) {
+        if (c.inSeason && revealDeadline > seasons[c.seasonId].endsAt) {
             revert RevealDeadlineInvalid(challengeId);
         }
         c.hiddenCommitment = commitment;

@@ -70,3 +70,55 @@ pays it. `MAX_CARDS` bounds the batch because a card carries
 title and tags; the feeds page at `MAX_PAGE` like the id
 feeds they render. See `script/CardsDemo.s.sol` for the home
 screen, a topic batch and the recent feed in one run.
+
+## Season cards
+
+Seasons render the same way. A **season card** is one season
+as a list screen draws it:
+
+- `seasonCard(id)` — one card; unknown ids revert
+  `UnknownSeason`.
+- `seasonCards(ids)` — a batch, in the order asked,
+  duplicates answered as asked, at most `MAX_CARDS` (50) ids,
+  unknown id reverts the whole batch. This is the call after
+  paging a creator's season index (`getCreatorSeasons`), and
+  with `seasonCount` it also renders the archive: batch the
+  descending ids. (There is deliberately no recent-seasons
+  feed — the batch covers it, and the EIP-170 margin is
+  better spent elsewhere; see
+  [architecture.md](architecture.md).)
+- `openSeasonCards(offset, limit)` — seasons that have not
+  ended yet, soonest end first (ties by creation order),
+  paged, with the total open count: the seasons home screen
+  in one call. Open includes the end second itself, matching
+  `attachToSeason`.
+
+A season card carries `id`, `creator`, `title`, `endsAt`,
+`challenges`, `openChallenges` (attached and still accepting
+submissions), `finalizedChallenges`, `players`, `leader`,
+`leaderPoints`, `state`. A cancelled challenge detaches from
+its season, so it never appears in the counts.
+
+`leader` is the top of the standings order — points, then
+wins, then first-score registry order, the same comparison
+`seasonStandings` sorts with — found by linear scan, so the
+card leader is `seasonStandings(0, 1)` without paying a sort
+for one name. Before any challenge finalizes the leader is
+the first scorer on zero points, exactly the provisional
+leader `seasonChampion` reports; nobody scored means the
+zero address.
+
+State codes, derived at read time, never stored:
+
+| Code | State | Meaning |
+| ---: | --- | --- |
+| 0 | open | Season has not ended (`block.timestamp <= endsAt`) |
+| 1 | awaiting settlement | Ended, some attached challenge unfinalized |
+| 2 | settled | Ended and every attached challenge finalized |
+
+Settled is exactly `seasonChampion`'s `decided`, so a
+settled card's leader is the champion and an open or awaiting
+card's is only provisional — clients must not crown anyone
+before state 2. A season with no challenges settles the
+moment it ends. See `script/SeasonCardsDemo.s.sol` for the
+open feed, a creator batch and a season settling in one run.
