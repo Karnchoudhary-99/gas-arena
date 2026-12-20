@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.39;
 
-import {Challenge, ChallengeCard} from "../ArenaTypes.sol";
+import {Challenge, ChallengeCard, Season, SeasonCard} from "../ArenaTypes.sol";
 import {Ranking} from "./Ranking.sol";
 
 /// @title Cards
-/// @notice External (delegatecall) library holding Arena's
-///   challenge-card views: one challenge, a batch by id, and the
+/// @notice External (delegatecall) library holding Arena's card
+///   views: one challenge or season, a batch by id, and the
 ///   open/recent feeds rendered as cards, extracted so Arena's
 ///   runtime fits EIP-170 (24,576 bytes). The id feeds
 ///   (openChallenges, recentChallenges, challengesByTag) stay
 ///   the paging primitives; cards are what a client actually
 ///   draws, and without them every list screen costs one
-///   eth_call per field per challenge. Leader and best score
-///   read through the same Ranking library as the leaderboard,
-///   so a card can never headline a player the board has
-///   disqualified.
+///   eth_call per field per entry. A challenge card's leader
+///   reads through the same Ranking library as the leaderboard,
+///   so it can never headline a player the board has
+///   disqualified; a season card's leader is the top of the
+///   standings order, found by the same comparison
+///   SeasonStandings sorts with.
 /// @dev Full NatSpec lives on the Arena wrappers, the public API.
 ///   The error mirrors Arena's signature, so the selector matches
 ///   and callers cannot tell which side of the split reverted.
@@ -29,8 +31,13 @@ library Cards {
     uint8 internal constant CARD_FINALIZED = 2;
     uint8 internal constant CARD_CANCELLED = 3;
     uint8 internal constant CARD_VOIDED = 4;
+    /// @dev Mirrors Arena's SEASON_CARD_* state codes.
+    uint8 internal constant SEASON_CARD_OPEN = 0;
+    uint8 internal constant SEASON_CARD_AWAITING_SETTLEMENT = 1;
+    uint8 internal constant SEASON_CARD_SETTLED = 2;
 
     error UnknownChallenge(uint256 challengeId);
+    error UnknownSeason(uint256 seasonId);
     error TooManyCards(uint256 requested);
 
     /// @notice One challenge as a card; unknown ids revert
@@ -125,6 +132,154 @@ library Cards {
         page = new ChallengeCard[](count);
         for (uint256 i = 0; i < count; ++i) {
             page[i] = _card(challenges, total - 1 - offset - i, bestOf, finalScoreOf, disqualifiedOf, bestSeq);
+        }
+    }
+
+    /// @notice One season as a card; unknown ids revert
+    ///   UnknownSeason, like every other entry point.
+    function seasonCard(
+        Season[] storage seasons,
+        Challenge[] storage challenges,
+        uint256 seasonId,
+        mapping(uint256 => mapping(address => uint256)) storage pointsOf,
+        mapping(uint256 => mapping(address => uint256)) storage winsOf
+    ) external view returns (SeasonCard memory) {
+        return _seasonCard(seasons, challenges, seasonId, pointsOf, winsOf);
+    }
+
+    /// @notice Season cards for `ids`, in the order asked — the
+    ///   batch a client makes after paging a creator's season
+    ///   index. Same contract as {cards}: duplicates answered as
+    ///   asked, an unknown id reverts the whole batch, more than
+    ///   MAX_CARDS ids revert TooManyCards.
+    function seasonCards(
+        Season[] storage seasons,
+        Challenge[] storage challenges,
+        uint256[] calldata ids,
+        mapping(uint256 => mapping(address => uint256)) storage pointsOf,
+        mapping(uint256 => mapping(address => uint256)) storage winsOf
+    ) external view returns (SeasonCard[] memory result) {
+        if (ids.length > MAX_CARDS) revert TooManyCards(ids.length);
+        result = new SeasonCard[](ids.length);
+        for (uint256 i = 0; i < ids.length; ++i) {
+            result[i] = _seasonCard(seasons, challenges, ids[i], pointsOf, winsOf);
+        }
+    }
+
+    /// @notice The open-seasons feed as cards: seasons that have
+    ///   not ended yet (attachToSeason still accepts challenges,
+    ///   end second included), soonest end first (ties by
+    ///   creation order), paged, with the total open count.
+    function openSeasonCards(
+        Season[] storage seasons,
+        Challenge[] storage challenges,
+        uint256 offset,
+        uint256 limit,
+        mapping(uint256 => mapping(address => uint256)) storage pointsOf,
+        mapping(uint256 => mapping(address => uint256)) storage winsOf
+    ) external view returns (SeasonCard[] memory page, uint256 totalOpen) {
+        uint256[] memory open = new uint256[](seasons.length);
+        for (uint256 i = 0; i < seasons.length; ++i) {
+            if (block.timestamp <= seasons[i].endsAt) {
+                open[totalOpen] = i;
+                ++totalOpen;
+            }
+        }
+        for (uint256 i = 1; i < totalOpen; ++i) {
+            uint256 id = open[i];
+            uint256 endsAt = seasons[id].endsAt;
+            uint256 j = i;
+            while (j > 0 && seasons[open[j - 1]].endsAt > endsAt) {
+                open[j] = open[j - 1];
+                --j;
+            }
+            open[j] = id;
+        }
+        uint256 count = _pageSize(totalOpen, offset, limit);
+        page = new SeasonCard[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            page[i] = _seasonCard(seasons, challenges, open[offset + i], pointsOf, winsOf);
+        }
+    }
+
+    /// @notice The recent-seasons feed as cards: newest season
+    ///   first, paged, every lifecycle state included — the
+    ///   seasons archive screen, one call.
+    function recentSeasonCards(
+        Season[] storage seasons,
+        Challenge[] storage challenges,
+        uint256 offset,
+        uint256 limit,
+        mapping(uint256 => mapping(address => uint256)) storage pointsOf,
+        mapping(uint256 => mapping(address => uint256)) storage winsOf
+    ) external view returns (SeasonCard[] memory page) {
+        uint256 total = seasons.length;
+        uint256 count = _pageSize(total, offset, limit);
+        page = new SeasonCard[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            page[i] = _seasonCard(seasons, challenges, total - 1 - offset - i, pointsOf, winsOf);
+        }
+    }
+
+    /// @dev Render one season. State is derived, never stored:
+    ///   open while the season has not ended, then awaiting
+    ///   settlement until every attached challenge has
+    ///   finalized, then settled — the same condition
+    ///   seasonChampion calls decided, so a settled card's
+    ///   leader is the champion and an open card's is only
+    ///   provisional. A season with no challenges settles the
+    ///   moment it ends (nothing can move its board).
+    function _seasonCard(
+        Season[] storage seasons,
+        Challenge[] storage challenges,
+        uint256 seasonId,
+        mapping(uint256 => mapping(address => uint256)) storage pointsOf,
+        mapping(uint256 => mapping(address => uint256)) storage winsOf
+    ) internal view returns (SeasonCard memory card) {
+        if (seasonId >= seasons.length) revert UnknownSeason(seasonId);
+        Season storage s = seasons[seasonId];
+        card.id = seasonId;
+        card.creator = s.creator;
+        card.title = s.title;
+        card.endsAt = s.endsAt;
+        card.challenges = s.challengeIds.length;
+        card.players = s.players.length;
+        for (uint256 i = 0; i < s.challengeIds.length; ++i) {
+            Challenge storage c = challenges[s.challengeIds[i]];
+            if (c.finalized) {
+                ++card.finalizedChallenges;
+            } else if (!c.cancelled && block.timestamp <= c.deadline) {
+                ++card.openChallenges;
+            }
+        }
+        card.championDecided = block.timestamp > s.endsAt && card.finalizedChallenges == card.challenges;
+        if (block.timestamp <= s.endsAt) {
+            card.state = SEASON_CARD_OPEN;
+        } else if (card.championDecided) {
+            card.state = SEASON_CARD_SETTLED;
+        } else {
+            card.state = SEASON_CARD_AWAITING_SETTLEMENT;
+        }
+        // Top of the standings order by linear scan: points,
+        // then wins, then first-score registry order — the
+        // comparison SeasonStandings sorts with, so the card
+        // leader is seasonStandings(0, 1) without paying a sort
+        // for one name. Strict improvement only, so the
+        // earliest-registered player keeps a full tie.
+        mapping(address => uint256) storage points = pointsOf[seasonId];
+        mapping(address => uint256) storage wins = winsOf[seasonId];
+        for (uint256 i = 0; i < s.players.length; ++i) {
+            address player = s.players[i];
+            uint256 playerPoints = points[player];
+            uint256 playerWins = wins[player];
+            if (
+                card.leader == address(0) || playerPoints > card.leaderPoints
+                    || (playerPoints == card.leaderPoints && playerWins > card.leaderWins)
+            ) {
+                card.leader = player;
+                card.leaderPoints = playerPoints;
+                card.leaderWins = playerWins;
+            }
         }
     }
 
