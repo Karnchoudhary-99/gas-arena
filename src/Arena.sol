@@ -13,7 +13,16 @@ import {HiddenRound} from "./libraries/HiddenRound.sol";
 import {Tags} from "./libraries/Tags.sol";
 import {Scoring} from "./libraries/Scoring.sol";
 import {Creation} from "./libraries/Creation.sol";
-import {Challenge, Season, Submission, PlayerProfile, CreatorProfile, SubmissionPreview} from "./ArenaTypes.sol";
+import {Cards} from "./libraries/Cards.sol";
+import {
+    Challenge,
+    Season,
+    Submission,
+    PlayerProfile,
+    CreatorProfile,
+    SubmissionPreview,
+    ChallengeCard
+} from "./ArenaTypes.sol";
 
 /// @title Arena
 /// @notice Competitive gas-optimization challenges scored on-chain.
@@ -93,6 +102,22 @@ contract Arena {
     ///   discovery label, not a description; the bound keeps the
     ///   per-tag index append in {setChallengeTags} cheap.
     uint256 public constant MAX_TAGS = 5;
+    /// @notice Most cards one {challengeCards} batch returns.
+    ///   Feeds page at {MAX_PAGE} ids, but a card carries title
+    ///   and tags, so the batch bound is tighter; clients page
+    ///   the id feed and batch each page.
+    uint256 public constant MAX_CARDS = 50;
+    /// @dev {ChallengeCard} state codes (documented in
+    ///   docs/cards.md; internal so five getters do not eat the
+    ///   EIP-170 margin the cards themselves need). Derived at
+    ///   read time, never stored: cancelled and voided are
+    ///   terminal labels of their own, then finalized, then
+    ///   open versus awaiting-finalization by the deadline.
+    uint8 internal constant CARD_OPEN = 0;
+    uint8 internal constant CARD_AWAITING_FINALIZATION = 1;
+    uint8 internal constant CARD_FINALIZED = 2;
+    uint8 internal constant CARD_CANCELLED = 3;
+    uint8 internal constant CARD_VOIDED = 4;
 
     Challenge[] private _challenges;
     Season[] private _seasons;
@@ -271,6 +296,7 @@ contract Arena {
     error InvalidTag(uint256 index);
     error DuplicateTag(uint256 index);
     error TagsAlreadySet(uint256 challengeId);
+    error TooManyCards(uint256 requested);
 
     /// @notice True when `solution` is an EIP-1167 minimal proxy:
     ///   45 bytes of forwarding code around a 20-byte implementation
@@ -1266,6 +1292,49 @@ contract Arena {
         returns (uint256[] memory page, uint256 totalOpen)
     {
         return Tags.openChallengesByTag(_challengesByTag[keccak256(bytes(tag))], _challenges, offset, limit);
+    }
+
+    /// @notice One challenge as a card: title, creator, deadline,
+    ///   vectors, entry fee, prize pool, players, leader and
+    ///   best score on the board that counts, lifecycle state,
+    ///   season, hidden-round flag and tags — everything a list
+    ///   screen draws, in one call instead of stitching
+    ///   {getChallenge}, {getPrizeInfo}, {playerCount} and
+    ///   {getChallengeTags} together per id. Nobody headlines a
+    ///   cancelled or voided card; a disqualified overfitter
+    ///   never headlines at all. State codes: 0 open, 1 awaiting
+    ///   finalization, 2 finalized, 3 cancelled, 4 voided.
+    function challengeCard(uint256 challengeId) external view returns (ChallengeCard memory) {
+        return Cards.card(_challenges, challengeId, bestOf, finalScoreOf, disqualifiedOf, _bestSeq);
+    }
+
+    /// @notice Cards for a batch of ids, in the order asked —
+    ///   the call a client makes after paging an id feed
+    ///   ({openChallenges}, {challengesByTag}, a creator's or
+    ///   player's index). At most {MAX_CARDS} ids; an unknown id
+    ///   reverts the whole batch rather than silently dropping
+    ///   a card the client expects to draw.
+    function challengeCards(uint256[] calldata ids) external view returns (ChallengeCard[] memory) {
+        return Cards.cards(_challenges, ids, bestOf, finalScoreOf, disqualifiedOf, _bestSeq);
+    }
+
+    /// @notice The open feed as cards: accepting submissions,
+    ///   soonest deadline first, paged, with the total open
+    ///   count — the home screen in one call, same open rule
+    ///   and order as {openChallenges}.
+    function openChallengeCards(uint256 offset, uint256 limit)
+        external
+        view
+        returns (ChallengeCard[] memory page, uint256 totalOpen)
+    {
+        return Cards.openCards(_challenges, offset, limit, bestOf, finalScoreOf, disqualifiedOf, _bestSeq);
+    }
+
+    /// @notice The recent feed as cards: newest challenge first,
+    ///   paged like {recentChallenges}, every lifecycle state
+    ///   included — the archive screen in one call.
+    function recentChallengeCards(uint256 offset, uint256 limit) external view returns (ChallengeCard[] memory page) {
+        return Cards.recentCards(_challenges, offset, limit, bestOf, finalScoreOf, disqualifiedOf, _bestSeq);
     }
 
     /// @dev One page of a stored id list.
