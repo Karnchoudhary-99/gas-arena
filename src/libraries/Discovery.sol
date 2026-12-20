@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.39;
 
-import {Challenge, PlayerProfile, CreatorProfile} from "../ArenaTypes.sol";
+import {Challenge, Submission, PlayerProfile, CreatorProfile} from "../ArenaTypes.sol";
 import {Ranking} from "./Ranking.sol";
 
 /// @title Discovery
 /// @notice External (delegatecall) library holding Arena's
-///   discovery views: player/creator profiles and the recent/open
-///   challenge feeds, extracted so Arena's runtime fits EIP-170
+///   discovery views: player/creator profiles, the recent/open
+///   challenge feeds and the per-challenge summary/vector/
+///   roster/history reads, extracted so Arena's runtime fits
+///   EIP-170
 ///   (24,576 bytes). Profile ranks read through the same Ranking
 ///   library as the leaderboard, so a profile can never disagree
 ///   with the board a client renders.
@@ -153,6 +155,83 @@ library Discovery {
         page = new uint256[](count);
         for (uint256 i = 0; i < count; ++i) {
             page[i] = open[offset + i];
+        }
+    }
+
+    /// @notice Challenge summary without the vector arrays.
+    function challengeSummary(Challenge storage c)
+        external
+        view
+        returns (
+            address creator,
+            string memory title,
+            uint256 vectors,
+            uint256 gasCapPerVector,
+            uint256 deadline,
+            address leader,
+            uint256 bestScore,
+            uint256 submissions
+        )
+    {
+        return (
+            c.creator, c.title, c.inputs.length, c.gasCapPerVector, c.deadline, c.leader, c.bestScore, c.submissions
+        );
+    }
+
+    /// @notice One test vector's input and expected return hash.
+    function vector(Challenge storage c, uint256 index)
+        external
+        view
+        returns (bytes memory input, bytes32 expectedReturnHash)
+    {
+        return (c.inputs[index], c.expectedReturnHashes[index]);
+    }
+
+    /// @notice Pool contributors in first-contribution order,
+    ///   paged; empty past the end, limit clamped.
+    function sponsors(Challenge storage c, uint256 offset, uint256 limit)
+        external
+        view
+        returns (address[] memory page)
+    {
+        return _pageAddresses(c.sponsors, offset, limit);
+    }
+
+    /// @notice Players in first-submission order, paged like
+    ///   {sponsors}.
+    function players(Challenge storage c, uint256 offset, uint256 limit) external view returns (address[] memory page) {
+        return _pageAddresses(c.players, offset, limit);
+    }
+
+    /// @notice One history entry by index (0 = first submission);
+    ///   out-of-bounds index panics, like any array read.
+    function submission(Challenge storage c, uint256 index) external view returns (Submission memory) {
+        return c.history[index];
+    }
+
+    /// @notice Submission history in chronological order, paged
+    ///   like {players}.
+    function history(Challenge storage c, uint256 offset, uint256 limit)
+        external
+        view
+        returns (Submission[] memory page)
+    {
+        uint256 count = _pageSize(c.history.length, offset, limit);
+        page = new Submission[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            page[i] = c.history[offset + i];
+        }
+    }
+
+    function _pageAddresses(address[] storage list, uint256 offset, uint256 limit)
+        internal
+        view
+        returns (address[] memory page)
+    {
+        uint256 count = _pageSize(list.length, offset, limit);
+        page = new address[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            page[i] = list[offset + i];
         }
     }
 }

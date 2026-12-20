@@ -91,6 +91,15 @@ state itself, so nobody has to trust a scoreboard server.
       admin and prize top-ups moved into their libraries to
       keep Arena inside EIP-170 (24,148 B) — see
       [docs/tags.md](docs/tags.md)
+- [x] Challenge cards: `challengeCard` / `challengeCards`
+      (batch up to `MAX_CARDS`) and the open/recent feeds
+      rendered as cards — title, pool, players, leader on the
+      board that counts, lifecycle state and tags in one call,
+      so a home screen needs no per-field stitching and no
+      indexer; creation, submission and the summary/roster/
+      history views moved into libraries to keep Arena inside
+      EIP-170 (24,071 B, twelve libraries) — see
+      [docs/cards.md](docs/cards.md)
 - [ ] Self-review checklist + public flip
 
 ## How scoring works
@@ -224,6 +233,18 @@ soonest-deadline first, so "arrays, closing soonest" renders
 from state alone. See [docs/tags.md](docs/tags.md) for the slug
 rules and the set-once fence.
 
+## Cards
+
+List screens draw cards, not ids. `openChallengeCards` renders
+the open feed soonest-deadline first — title, creator, pool,
+entry fee, players, leader and best score on the board that
+counts (a disqualified overfitter never headlines), lifecycle
+state, season, hidden-round flag and tags — in one call, and
+`challengeCards(ids)` batches any id feed a client just paged
+(a topic, a creator, a player). `recentChallengeCards` is the
+archive, newest first. See [docs/cards.md](docs/cards.md) for
+the fields, state codes and batch bound.
+
 ## Try it
 
 ```bash
@@ -236,6 +257,7 @@ forge script script/CancelDemo.s.sol    # cancel before entries: refunds pulled,
 forge script script/PracticeDemo.s.sol  # dry-run, breakdown, preview, then submit exact
 forge script script/DiscoveryDemo.s.sol  # feeds, indexes and profiles from state alone
 forge script script/TagsDemo.s.sol  # topic archive and open-by-tag feed
+forge script script/CardsDemo.s.sol  # home screen as cards in one call
 ```
 
 ## Benchmarks

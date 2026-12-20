@@ -20,26 +20,32 @@ feature clusters behind single library entry points. (Extracting
 small helpers does not work — each delegatecall stub plus ABI
 encode/decode at every call site eats the saving.)
 
-After the split Arena was **23,158 bytes**; season admin and
-prize top-ups have since joined their libraries and challenge
-tags added a ninth, leaving Arena at **24,148 bytes** (428 bytes
-of margin), and every library is far under the limit:
+After the split Arena was **23,158 bytes**; season admin, prize
+top-ups and challenge tags have since joined their libraries,
+and the challenge-card views took three more extractions —
+submission (`Scoring`), creation (`Creation`) and the
+summary/roster/history/season reads — leaving Arena at
+**24,071 bytes** (505 bytes of margin) across twelve
+libraries, every one far under the limit:
 
 | Contract | Runtime (B) | Holds |
 | --- | ---: | --- |
-| Arena | 24,148 | State, creation, submit, claim, wrappers |
+| Arena | 24,071 | State, claim, wrappers |
 | BytecodeGate | 1,401 | Minimal-proxy + forbidden-opcode gate, `inspectSolution` |
 | VectorMeasure | 969 | The measured `staticcall` behind every score |
 | Practice | 3,132 | `practiceScore`, `practiceBreakdown`, `previewSubmission` |
 | Ranking | 2,962 | Leaderboard order, ranked list, `rankOf` |
-| SeasonStandings | 5,292 | Season admin, standings/rank/champion, points table |
-| Discovery | 3,033 | Player/creator profiles, recent/open feeds |
+| SeasonStandings | 6,194 | Season admin, standings/rank/champion, points table, season views |
+| Discovery | 5,083 | Player/creator profiles, recent/open feeds, summary/vector/roster/history reads |
 | Settlement | 4,914 | Contributions, top-ups, prize info, cancellation, finalize/void, season points |
 | HiddenRound | 4,813 | Hidden-round enable/reveal/status/scoring |
 | Tags | 3,913 | Tag validation, set-once fence, per-tag index and open feed |
+| Cards | 4,233 | Challenge cards: single, batch, open/recent card feeds |
+| Scoring | 1,980 | Submission gate, measured scoring, best/leader/history writes |
+| Creation | 2,443 | Challenge creation validation and storage |
 
 Shared structs (`Challenge`, `Season`, `Submission`, profiles,
-preview) are file-level types in `src/ArenaTypes.sol` so libraries
+preview, card) are file-level types in `src/ArenaTypes.sol` so libraries
 can take `Challenge storage` parameters without circular imports.
 They encode as exactly the tuples they did nested inside Arena;
 the public ABI is unchanged (verified entry-for-entry).

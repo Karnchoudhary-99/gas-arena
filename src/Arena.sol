@@ -11,7 +11,18 @@ import {Discovery} from "./libraries/Discovery.sol";
 import {Settlement} from "./libraries/Settlement.sol";
 import {HiddenRound} from "./libraries/HiddenRound.sol";
 import {Tags} from "./libraries/Tags.sol";
-import {Challenge, Season, Submission, PlayerProfile, CreatorProfile, SubmissionPreview} from "./ArenaTypes.sol";
+import {Scoring} from "./libraries/Scoring.sol";
+import {Creation} from "./libraries/Creation.sol";
+import {Cards} from "./libraries/Cards.sol";
+import {
+    Challenge,
+    Season,
+    Submission,
+    PlayerProfile,
+    CreatorProfile,
+    SubmissionPreview,
+    ChallengeCard
+} from "./ArenaTypes.sol";
 
 /// @title Arena
 /// @notice Competitive gas-optimization challenges scored on-chain.
@@ -91,6 +102,22 @@ contract Arena {
     ///   discovery label, not a description; the bound keeps the
     ///   per-tag index append in {setChallengeTags} cheap.
     uint256 public constant MAX_TAGS = 5;
+    /// @notice Most cards one {challengeCards} batch returns.
+    ///   Feeds page at {MAX_PAGE} ids, but a card carries title
+    ///   and tags, so the batch bound is tighter; clients page
+    ///   the id feed and batch each page.
+    uint256 public constant MAX_CARDS = 50;
+    /// @dev {ChallengeCard} state codes (documented in
+    ///   docs/cards.md; internal so five getters do not eat the
+    ///   EIP-170 margin the cards themselves need). Derived at
+    ///   read time, never stored: cancelled and voided are
+    ///   terminal labels of their own, then finalized, then
+    ///   open versus awaiting-finalization by the deadline.
+    uint8 internal constant CARD_OPEN = 0;
+    uint8 internal constant CARD_AWAITING_FINALIZATION = 1;
+    uint8 internal constant CARD_FINALIZED = 2;
+    uint8 internal constant CARD_CANCELLED = 3;
+    uint8 internal constant CARD_VOIDED = 4;
 
     Challenge[] private _challenges;
     Season[] private _seasons;
@@ -269,6 +296,7 @@ contract Arena {
     error InvalidTag(uint256 index);
     error DuplicateTag(uint256 index);
     error TagsAlreadySet(uint256 challengeId);
+    error TooManyCards(uint256 requested);
 
     /// @notice True when `solution` is an EIP-1167 minimal proxy:
     ///   45 bytes of forwarding code around a 20-byte implementation
@@ -351,7 +379,9 @@ contract Arena {
         uint256 deadline
     ) external returns (uint256 challengeId) {
         uint16[] memory noShares = new uint16[](0);
-        return _createChallenge(title, inputs, expectedReturnHashes, gasCapPerVector, deadline, 0, noShares, 0);
+        challengeId =
+            Creation.create(_challenges, title, inputs, expectedReturnHashes, gasCapPerVector, deadline, 0, noShares);
+        _creatorChallenges[msg.sender].push(challengeId);
     }
 
     /// @notice Register a challenge with prizes. `msg.value` seeds
@@ -372,75 +402,16 @@ contract Arena {
         uint256 entryFee,
         uint16[] calldata prizeSharesBps
     ) external payable returns (uint256 challengeId) {
-        _validateShares(prizeSharesBps);
-        return _createChallenge(
-            title, inputs, expectedReturnHashes, gasCapPerVector, deadline, entryFee, prizeSharesBps, msg.value
+        challengeId = Creation.create(
+            _challenges, title, inputs, expectedReturnHashes, gasCapPerVector, deadline, entryFee, prizeSharesBps
         );
-    }
-
-    /// @dev Shares are either empty (winner-take-all) or a complete
-    ///   split: bounded ranks, no zero share (a paid rank that pays
-    ///   nothing is a configuration mistake, not a prize), and a
-    ///   sum of exactly 100% so no part of the pool is unassigned.
-    function _validateShares(uint16[] calldata shares) internal pure {
-        if (shares.length == 0) return;
-        if (shares.length > MAX_PRIZE_RANKS) revert InvalidPrizeShares();
-        uint256 sum = 0;
-        for (uint256 i = 0; i < shares.length; ++i) {
-            if (shares[i] == 0) revert InvalidPrizeShares();
-            sum += shares[i];
-        }
-        if (sum != BPS) revert InvalidPrizeShares();
-    }
-
-    function _createChallenge(
-        string calldata title,
-        bytes[] calldata inputs,
-        bytes32[] calldata expectedReturnHashes,
-        uint256 gasCapPerVector,
-        uint256 deadline,
-        uint256 entryFee,
-        uint16[] memory prizeSharesBps,
-        uint256 seedPool
-    ) internal returns (uint256 challengeId) {
-        uint256 titleBytes = bytes(title).length;
-        if (titleBytes == 0) revert EmptyTitle();
-        if (titleBytes > MAX_TITLE_BYTES) revert TitleTooLong();
-        if (inputs.length == 0) revert NoVectors();
-        if (inputs.length > MAX_VECTORS) revert TooManyVectors();
-        if (inputs.length != expectedReturnHashes.length) revert VectorLengthMismatch();
-        if (gasCapPerVector == 0) revert ZeroGasCap();
-        if (gasCapPerVector > MAX_GAS_CAP_PER_VECTOR) revert GasCapTooLarge(gasCapPerVector);
-        if (deadline <= block.timestamp) revert DeadlineInPast();
-        for (uint256 i = 0; i < inputs.length; ++i) {
-            if (inputs[i].length > MAX_INPUT_BYTES) revert InputTooLarge(i);
-        }
-
-        challengeId = _challenges.length;
-        Challenge storage c = _challenges.push();
-        c.creator = msg.sender;
-        c.title = title;
-        for (uint256 i = 0; i < inputs.length; ++i) {
-            c.inputs.push(inputs[i]);
-            c.expectedReturnHashes.push(expectedReturnHashes[i]);
-        }
-        c.gasCapPerVector = gasCapPerVector;
-        c.deadline = deadline;
-        c.entryFee = entryFee;
-        c.prizePool = seedPool;
-        if (seedPool > 0) {
-            Settlement.recordContribution(challengeId, c, msg.sender, seedPool, contributionOf[challengeId]);
-        }
-        for (uint256 i = 0; i < prizeSharesBps.length; ++i) {
-            c.prizeSharesBps.push(prizeSharesBps[i]);
-        }
-
         _creatorChallenges[msg.sender].push(challengeId);
-
-        // Emit from storage: with eight parameters in scope, naming
-        // the calldata locals again here overflows the stack.
-        emit ChallengeCreated(challengeId, c.creator, c.title, c.inputs.length, c.deadline);
-        if (c.prizePool > 0) emit PrizeAdded(challengeId, c.creator, c.prizePool, c.prizePool);
+        if (msg.value > 0) {
+            Settlement.recordContribution(
+                challengeId, _challenges[challengeId], msg.sender, msg.value, contributionOf[challengeId]
+            );
+            emit PrizeAdded(challengeId, msg.sender, msg.value, msg.value);
+        }
     }
 
     /// @notice Score a deployed solution contract against a challenge.
@@ -458,66 +429,28 @@ contract Arena {
     ///   solution that never scored.
     /// @return score Total measured gas across all vectors.
     function submit(uint256 challengeId, address solution) external payable returns (uint256 score) {
-        Challenge storage c = _challenge(challengeId);
-        if (c.cancelled) revert ChallengeIsCancelled(challengeId);
-        if (block.timestamp > c.deadline) revert ChallengeClosed(challengeId);
-        if (solution.code.length == 0) revert SolutionNotContract();
-        if (solution.code.length > MAX_SOLUTION_BYTES) revert SolutionTooLarge(solution.code.length);
-        if (isMinimalProxy(solution)) revert ProxySolution();
-        uint8 forbidden = forbiddenOpcode(solution);
-        if (forbidden != 0) revert ForbiddenOpcode(forbidden);
-        uint256 expectedFee = bestOf[challengeId][msg.sender] == 0 ? c.entryFee : 0;
-        if (msg.value != expectedFee) revert WrongEntryFee(expectedFee, msg.value);
-
-        uint256 vectors = c.inputs.length;
-        for (uint256 i = 0; i < vectors; ++i) {
-            score += VectorMeasure.runVector(c, solution, i);
-        }
-
-        if (msg.value > 0) c.prizePool += msg.value;
-        c.submissions += 1;
-        uint256 previousBest = bestOf[challengeId][msg.sender];
-        if (previousBest == 0) {
-            // First scored submission: join the player registry.
-            // bestOf is only ever written with a positive score, so
-            // zero reliably means "not registered yet".
-            c.players.push(msg.sender);
-            _playerChallenges[msg.sender].push(challengeId);
-        }
+        bool firstSubmission;
+        (score, firstSubmission) = Scoring.submit(
+            challengeId,
+            _challenge(challengeId),
+            solution,
+            bestOf[challengeId],
+            bestSolutionOf[challengeId],
+            bestCodeHashOf[challengeId],
+            _bestSeq[challengeId]
+        );
         submissionsOf[msg.sender] += 1;
-        if (previousBest == 0 && c.inSeason) {
-            // First score in this season: join its player registry,
-            // so standings include everyone who showed up — even a
-            // player who never reaches the points ranks.
-            SeasonStandings.registerSeasonPlayer(_seasons[c.seasonId], _seasonPlayerIndex[c.seasonId], msg.sender);
+        if (firstSubmission) {
+            _playerChallenges[msg.sender].push(challengeId);
+            Challenge storage c = _challenges[challengeId];
+            if (c.inSeason) {
+                // First score in this season: join its player
+                // registry, so standings include everyone who
+                // showed up — even a player who never reaches
+                // the points ranks.
+                SeasonStandings.registerSeasonPlayer(_seasons[c.seasonId], _seasonPlayerIndex[c.seasonId], msg.sender);
+            }
         }
-        bool personalBest = previousBest == 0 || score < previousBest;
-        if (personalBest) {
-            bestOf[challengeId][msg.sender] = score;
-            _bestSeq[challengeId][msg.sender] = c.submissions;
-            bestSolutionOf[challengeId][msg.sender] = solution;
-            bestCodeHashOf[challengeId][msg.sender] = solution.codehash;
-        }
-        bool newLeader = c.leader == address(0) || score < c.bestScore;
-        if (newLeader) {
-            c.leader = msg.sender;
-            c.bestScore = score;
-        }
-
-        c.history
-            .push(
-                Submission({
-                    player: msg.sender,
-                    solution: solution,
-                    codeHash: solution.codehash,
-                    score: score,
-                    timestamp: uint64(block.timestamp),
-                    personalBest: personalBest,
-                    newLeader: newLeader
-                })
-            );
-
-        emit SubmissionScored(challengeId, msg.sender, solution, solution.codehash, score, personalBest, newLeader);
     }
 
     /// @notice Dry-run a solution against a challenge's public
@@ -897,8 +830,7 @@ contract Arena {
         view
         returns (address creator, string memory title, uint256 endsAt, uint256 challenges, uint256 players)
     {
-        Season storage s = _season(seasonId);
-        return (s.creator, s.title, s.endsAt, s.challengeIds.length, s.players.length);
+        return SeasonStandings.seasonSummary(_season(seasonId));
     }
 
     /// @notice Attach one of your challenges to one of your seasons.
@@ -937,12 +869,7 @@ contract Arena {
         view
         returns (address[] memory page)
     {
-        address[] storage players = _season(seasonId).players;
-        uint256 count = _pageSize(players.length, offset, limit);
-        page = new address[](count);
-        for (uint256 i = 0; i < count; ++i) {
-            page[i] = players[offset + i];
-        }
+        return SeasonStandings.seasonPlayers(_season(seasonId), offset, limit);
     }
 
     /// @notice Season standings: players ranked by championship
@@ -1010,12 +937,7 @@ contract Arena {
         view
         returns (uint256[] memory page)
     {
-        uint256[] storage ids = _season(seasonId).challengeIds;
-        uint256 count = _pageSize(ids.length, offset, limit);
-        page = new uint256[](count);
-        for (uint256 i = 0; i < count; ++i) {
-            page[i] = ids[offset + i];
-        }
+        return SeasonStandings.seasonChallenges(_season(seasonId), offset, limit);
     }
 
     /// @notice Number of challenges ever created.
@@ -1039,9 +961,7 @@ contract Arena {
             uint256 submissions
         )
     {
-        Challenge storage c = _challenge(challengeId);
-        return
-            (c.creator, c.title, c.inputs.length, c.gasCapPerVector, c.deadline, c.leader, c.bestScore, c.submissions);
+        return Discovery.challengeSummary(_challenge(challengeId));
     }
 
     /// @notice One test vector's input and expected return hash, so
@@ -1051,8 +971,7 @@ contract Arena {
         view
         returns (bytes memory input, bytes32 expectedReturnHash)
     {
-        Challenge storage c = _challenge(challengeId);
-        return (c.inputs[vector], c.expectedReturnHashes[vector]);
+        return Discovery.vector(_challenge(challengeId), vector);
     }
 
     /// @notice How many distinct players have scored on a challenge.
@@ -1073,12 +992,7 @@ contract Arena {
         view
         returns (address[] memory page)
     {
-        address[] storage sponsors = _challenge(challengeId).sponsors;
-        uint256 count = _pageSize(sponsors.length, offset, limit);
-        page = new address[](count);
-        for (uint256 i = 0; i < count; ++i) {
-            page[i] = sponsors[offset + i];
-        }
+        return Discovery.sponsors(_challenge(challengeId), offset, limit);
     }
 
     /// @notice Players in first-submission order, one page at a time.
@@ -1089,12 +1003,7 @@ contract Arena {
         view
         returns (address[] memory page)
     {
-        address[] storage players = _challenge(challengeId).players;
-        uint256 count = _pageSize(players.length, offset, limit);
-        page = new address[](count);
-        for (uint256 i = 0; i < count; ++i) {
-            page[i] = players[offset + i];
-        }
+        return Discovery.players(_challenge(challengeId), offset, limit);
     }
 
     /// @notice How many scored submissions a challenge has recorded.
@@ -1107,7 +1016,7 @@ contract Arena {
     ///   Reverts with an out-of-bounds panic for a bad index, like
     ///   any array read; use {historyCount} to bound it.
     function getSubmission(uint256 challengeId, uint256 index) external view returns (Submission memory) {
-        return _challenge(challengeId).history[index];
+        return Discovery.submission(_challenge(challengeId), index);
     }
 
     /// @notice Submission history in chronological order, paged like
@@ -1117,12 +1026,7 @@ contract Arena {
         view
         returns (Submission[] memory page)
     {
-        Submission[] storage history = _challenge(challengeId).history;
-        uint256 count = _pageSize(history.length, offset, limit);
-        page = new Submission[](count);
-        for (uint256 i = 0; i < count; ++i) {
-            page[i] = history[offset + i];
-        }
+        return Discovery.history(_challenge(challengeId), offset, limit);
     }
 
     /// @notice The leaderboard: players ranked by best score, lowest
@@ -1359,6 +1263,49 @@ contract Arena {
         returns (uint256[] memory page, uint256 totalOpen)
     {
         return Tags.openChallengesByTag(_challengesByTag[keccak256(bytes(tag))], _challenges, offset, limit);
+    }
+
+    /// @notice One challenge as a card: title, creator, deadline,
+    ///   vectors, entry fee, prize pool, players, leader and
+    ///   best score on the board that counts, lifecycle state,
+    ///   season, hidden-round flag and tags — everything a list
+    ///   screen draws, in one call instead of stitching
+    ///   {getChallenge}, {getPrizeInfo}, {playerCount} and
+    ///   {getChallengeTags} together per id. Nobody headlines a
+    ///   cancelled or voided card; a disqualified overfitter
+    ///   never headlines at all. State codes: 0 open, 1 awaiting
+    ///   finalization, 2 finalized, 3 cancelled, 4 voided.
+    function challengeCard(uint256 challengeId) external view returns (ChallengeCard memory) {
+        return Cards.card(_challenges, challengeId, bestOf, finalScoreOf, disqualifiedOf, _bestSeq);
+    }
+
+    /// @notice Cards for a batch of ids, in the order asked —
+    ///   the call a client makes after paging an id feed
+    ///   ({openChallenges}, {challengesByTag}, a creator's or
+    ///   player's index). At most {MAX_CARDS} ids; an unknown id
+    ///   reverts the whole batch rather than silently dropping
+    ///   a card the client expects to draw.
+    function challengeCards(uint256[] calldata ids) external view returns (ChallengeCard[] memory) {
+        return Cards.cards(_challenges, ids, bestOf, finalScoreOf, disqualifiedOf, _bestSeq);
+    }
+
+    /// @notice The open feed as cards: accepting submissions,
+    ///   soonest deadline first, paged, with the total open
+    ///   count — the home screen in one call, same open rule
+    ///   and order as {openChallenges}.
+    function openChallengeCards(uint256 offset, uint256 limit)
+        external
+        view
+        returns (ChallengeCard[] memory page, uint256 totalOpen)
+    {
+        return Cards.openCards(_challenges, offset, limit, bestOf, finalScoreOf, disqualifiedOf, _bestSeq);
+    }
+
+    /// @notice The recent feed as cards: newest challenge first,
+    ///   paged like {recentChallenges}, every lifecycle state
+    ///   included — the archive screen in one call.
+    function recentChallengeCards(uint256 offset, uint256 limit) external view returns (ChallengeCard[] memory page) {
+        return Cards.recentCards(_challenges, offset, limit, bestOf, finalScoreOf, disqualifiedOf, _bestSeq);
     }
 
     /// @dev One page of a stored id list.

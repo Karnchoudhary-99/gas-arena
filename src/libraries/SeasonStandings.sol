@@ -246,4 +246,42 @@ library SeasonStandings {
         if (rank == 10) return 1;
         return 0;
     }
+
+    /// @notice Season summary: creator, title, end time, and how
+    ///   many challenges and players it holds so far.
+    function seasonSummary(Season storage s)
+        external
+        view
+        returns (address creator, string memory title, uint256 endsAt, uint256 challenges, uint256 players)
+    {
+        return (s.creator, s.title, s.endsAt, s.challengeIds.length, s.players.length);
+    }
+
+    /// @notice Season players in first-score order, paged;
+    ///   empty past the end, limit clamped.
+    function seasonPlayers(Season storage s, uint256 offset, uint256 limit)
+        external
+        view
+        returns (address[] memory page)
+    {
+        uint256 count = _pageSize(s.players.length, offset, limit);
+        page = new address[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            page[i] = s.players[offset + i];
+        }
+    }
+
+    /// @notice A season's challenges in attach order, paged like
+    ///   {seasonPlayers}.
+    function seasonChallenges(Season storage s, uint256 offset, uint256 limit)
+        external
+        view
+        returns (uint256[] memory page)
+    {
+        uint256 count = _pageSize(s.challengeIds.length, offset, limit);
+        page = new uint256[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            page[i] = s.challengeIds[offset + i];
+        }
+    }
 }
