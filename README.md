@@ -68,6 +68,13 @@ state itself, so nobody has to trust a scoreboard server.
       soonest-deadline-first feeds, and one-call `playerProfile`
       / `creatorProfile` records — a fresh client needs no event
       indexer to render a home screen or a player's history
+- [x] EIP-170 deployability: Arena had outgrown the 24,576-byte
+      contract-size limit (31,250 B — undeployable on a real chain
+      despite a green suite), so feature clusters moved into
+      external libraries under `src/libraries/` behind the same
+      ABI; Arena is now 23,158 B, guarded by a size regression
+      test and `forge build --sizes` in CI — see
+      [docs/architecture.md](docs/architecture.md)
 - [ ] Self-review checklist + public flip
 
 ## How scoring works
