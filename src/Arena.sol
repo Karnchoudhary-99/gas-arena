@@ -2,6 +2,7 @@
 pragma solidity 0.8.39;
 
 import {ISolution} from "./ISolution.sol";
+import {BytecodeGate} from "./libraries/BytecodeGate.sol";
 import {Challenge, Season, Submission, PlayerProfile, CreatorProfile, SubmissionPreview} from "./ArenaTypes.sol";
 
 /// @title Arena
@@ -255,18 +256,7 @@ contract Arena {
     ///   nothing about what runs there tomorrow. Clients can call
     ///   this before submitting to fail fast with a clear reason.
     function isMinimalProxy(address solution) public view returns (bool) {
-        bytes memory code = solution.code;
-        if (code.length != 45) return false;
-        // EIP-1167 runtime: prefix, implementation, suffix.
-        bytes memory prefix = hex"363d3d373d3d3d363d73";
-        bytes memory suffix = hex"5af43d82803e903d91602b57fd5bf3";
-        for (uint256 i = 0; i < prefix.length; ++i) {
-            if (code[i] != prefix[i]) return false;
-        }
-        for (uint256 i = 0; i < suffix.length; ++i) {
-            if (code[30 + i] != suffix[i]) return false;
-        }
-        return true;
+        return BytecodeGate.isMinimalProxy(solution);
     }
 
     /// @notice The first code-forwarding opcode in a solution's
@@ -286,39 +276,7 @@ contract Arena {
     ///   RETURN still counts — golfed solutions should not carry
     ///   forwarding opcodes anywhere.
     function forbiddenOpcode(address solution) public view returns (uint8) {
-        bytes memory code = solution.code;
-        uint256 end = code.length;
-        if (end > 2) {
-            uint256 metaLength = (uint256(uint8(code[end - 2])) << 8) | uint256(uint8(code[end - 1]));
-            if (metaLength > 0 && metaLength + 2 < end) {
-                bytes1 first = code[end - metaLength - 2];
-                if (first == 0xa1 || first == 0xa2 || first == 0xa3) {
-                    end = end - metaLength - 2;
-                }
-            }
-        }
-        // Assembly walk: this runs on every submission over up to
-        // MAX_SOLUTION_BYTES of code, and the submitter pays for
-        // it — a Solidity byte loop costs several times more.
-        uint8 found = 0;
-        assembly {
-            let data := add(code, 0x20)
-            let i := 0
-            for {} lt(i, end) {} {
-                let opcode := byte(0, mload(add(data, i)))
-                if or(eq(opcode, 0xf4), eq(opcode, 0xf2)) {
-                    found := opcode
-                    break
-                }
-                switch and(gt(opcode, 0x5f), lt(opcode, 0x80))
-                case 1 {
-                    // PUSH1..PUSH32: skip opcode + immediate bytes.
-                    i := add(i, sub(opcode, 0x5e))
-                }
-                default { i := add(i, 1) }
-            }
-        }
-        return found;
+        return BytecodeGate.forbiddenOpcode(solution);
     }
 
     /// @notice One-call anti-cheat report for a candidate solution,
@@ -331,11 +289,7 @@ contract Arena {
         view
         returns (uint256 size, bytes32 codeHash, bool minimalProxy, uint8 forbidden, bool eligible)
     {
-        size = solution.code.length;
-        codeHash = solution.codehash;
-        minimalProxy = isMinimalProxy(solution);
-        forbidden = forbiddenOpcode(solution);
-        eligible = size > 0 && size <= MAX_SOLUTION_BYTES && !minimalProxy && forbidden == 0;
+        return BytecodeGate.inspectSolution(solution);
     }
 
     /// @notice True when the code at a past submission's solution
@@ -580,7 +534,7 @@ contract Arena {
         returns (bool passes, uint256 score, uint256 failedVector, uint8 failure)
     {
         Challenge storage c = _challenge(challengeId);
-        failure = _practiceGate(solution);
+        failure = BytecodeGate.practiceGate(solution);
         if (failure != PRACTICE_OK) return (false, 0, type(uint256).max, failure);
         uint256 vectors = c.inputs.length;
         for (uint256 i = 0; i < vectors; ++i) {
@@ -616,7 +570,7 @@ contract Arena {
         returns (uint8 failure, uint8[] memory vectorFailures, uint256[] memory gasUsed)
     {
         Challenge storage c = _challenge(challengeId);
-        failure = _practiceGate(solution);
+        failure = BytecodeGate.practiceGate(solution);
         if (failure != PRACTICE_OK) {
             return (failure, new uint8[](0), new uint256[](0));
         }
@@ -693,18 +647,6 @@ contract Arena {
                 : _ranksBefore(otherBest, _bestSeq[challengeId][other], effective, _bestSeq[challengeId][player]);
             if (ahead) ++rank;
         }
-    }
-
-    /// @dev The {submit} bytecode gate as a report: the first
-    ///   `PRACTICE_*` gate code that applies, or PRACTICE_OK.
-    ///   Order matches {submit}'s revert order exactly, so the
-    ///   practice explanation is the revert the player avoided.
-    function _practiceGate(address solution) internal view returns (uint8) {
-        if (solution.code.length == 0) return PRACTICE_NOT_CONTRACT;
-        if (solution.code.length > MAX_SOLUTION_BYTES) return PRACTICE_TOO_LARGE;
-        if (isMinimalProxy(solution)) return PRACTICE_PROXY;
-        if (forbiddenOpcode(solution) != 0) return PRACTICE_FORBIDDEN_OPCODE;
-        return PRACTICE_OK;
     }
 
     /// @notice The commitment a creator registers for hidden
