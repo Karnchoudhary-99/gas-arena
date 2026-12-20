@@ -5,6 +5,7 @@ import {ISolution} from "./ISolution.sol";
 import {BytecodeGate} from "./libraries/BytecodeGate.sol";
 import {VectorMeasure} from "./libraries/VectorMeasure.sol";
 import {Practice} from "./libraries/Practice.sol";
+import {Ranking} from "./libraries/Ranking.sol";
 import {Challenge, Season, Submission, PlayerProfile, CreatorProfile, SubmissionPreview} from "./ArenaTypes.sol";
 
 /// @title Arena
@@ -960,7 +961,9 @@ contract Arena {
         if (c.hiddenBond > 0) claimableOf[challengeId][c.creator] += c.hiddenBond;
 
         uint256 pool = c.prizePool;
-        (address[] memory ranked,) = _ranked(challengeId, c);
+        (address[] memory ranked,) = Ranking.ranked(
+            c, bestOf[challengeId], finalScoreOf[challengeId], disqualifiedOf[challengeId], _bestSeq[challengeId]
+        );
         if (ranked.length == 0) {
             if (pool > 0) claimableOf[challengeId][c.creator] += pool;
             emit ChallengeFinalized(challengeId, pool, 0);
@@ -1478,65 +1481,15 @@ contract Arena {
         view
         returns (address[] memory players, uint256[] memory scores)
     {
-        Challenge storage c = _challenge(challengeId);
-        (address[] memory ranked, uint256[] memory rankedScores) = _ranked(challengeId, c);
-        uint256 count = _pageSize(ranked.length, offset, limit);
-        players = new address[](count);
-        scores = new uint256[](count);
-        if (count == 0) return (players, scores);
-
-        for (uint256 i = 0; i < count; ++i) {
-            players[i] = ranked[offset + i];
-            scores[i] = rankedScores[offset + i];
-        }
-    }
-
-    /// @dev Every player in leaderboard order with their score:
-    ///   public best normally, final score (qualified players
-    ///   only) once a hidden round completes. Shared by
-    ///   {leaderboard} (a view) and prize finalization, which must
-    ///   pay exactly the order the board shows — one
-    ///   implementation, so the two can never disagree. Ties break
-    ///   toward whoever set their public best earliest in both
-    ///   modes.
-    function _ranked(uint256 challengeId, Challenge storage c)
-        internal
-        view
-        returns (address[] memory ranked, uint256[] memory rankedScores)
-    {
-        bool finalBoard = _hiddenComplete(c);
-        uint256 total = 0;
-        for (uint256 i = 0; i < c.players.length; ++i) {
-            if (finalBoard && disqualifiedOf[challengeId][c.players[i]]) continue;
-            ++total;
-        }
-        ranked = new address[](total);
-        rankedScores = new uint256[](total);
-        uint256[] memory rankedSeqs = new uint256[](total);
-        uint256 filled = 0;
-        for (uint256 i = 0; i < c.players.length; ++i) {
-            address player = c.players[i];
-            if (finalBoard && disqualifiedOf[challengeId][player]) continue;
-            ranked[filled] = player;
-            rankedScores[filled] = finalBoard ? finalScoreOf[challengeId][player] : bestOf[challengeId][player];
-            rankedSeqs[filled] = _bestSeq[challengeId][player];
-            ++filled;
-        }
-        for (uint256 i = 1; i < total; ++i) {
-            address player = ranked[i];
-            uint256 score = rankedScores[i];
-            uint256 seq = rankedSeqs[i];
-            uint256 j = i;
-            while (j > 0 && _ranksBefore(score, seq, rankedScores[j - 1], rankedSeqs[j - 1])) {
-                ranked[j] = ranked[j - 1];
-                rankedScores[j] = rankedScores[j - 1];
-                rankedSeqs[j] = rankedSeqs[j - 1];
-                --j;
-            }
-            ranked[j] = player;
-            rankedScores[j] = score;
-            rankedSeqs[j] = seq;
-        }
+        return Ranking.leaderboard(
+            _challenge(challengeId),
+            offset,
+            limit,
+            bestOf[challengeId],
+            finalScoreOf[challengeId],
+            disqualifiedOf[challengeId],
+            _bestSeq[challengeId]
+        );
     }
 
     /// @notice One player's standing without reading the whole board:
@@ -1552,34 +1505,14 @@ contract Arena {
         view
         returns (uint256 rank, uint256 score, uint256 gapToLeader)
     {
-        return _rankOf(challengeId, _challenge(challengeId), player);
-    }
-
-    /// @dev {rankOf} against an already-loaded challenge, shared
-    ///   with {playerProfile} so a profile can never disagree with
-    ///   the board a client renders from {rankOf}.
-    function _rankOf(uint256 challengeId, Challenge storage c, address player)
-        internal
-        view
-        returns (uint256 rank, uint256 score, uint256 gapToLeader)
-    {
-        bool finalBoard = _hiddenComplete(c);
-        score = finalBoard ? finalScoreOf[challengeId][player] : bestOf[challengeId][player];
-        if (score == 0) return (0, 0, 0);
-        uint256 seq = _bestSeq[challengeId][player];
-        uint256 leaderScore = score;
-        rank = 1;
-        for (uint256 i = 0; i < c.players.length; ++i) {
-            address other = c.players[i];
-            if (other == player) continue;
-            if (finalBoard && disqualifiedOf[challengeId][other]) continue;
-            uint256 otherScore = finalBoard ? finalScoreOf[challengeId][other] : bestOf[challengeId][other];
-            if (otherScore < leaderScore) leaderScore = otherScore;
-            if (_ranksBefore(otherScore, _bestSeq[challengeId][other], score, seq)) {
-                ++rank;
-            }
-        }
-        gapToLeader = score - leaderScore;
+        return Ranking.rankOf(
+            _challenge(challengeId),
+            player,
+            bestOf[challengeId],
+            finalScoreOf[challengeId],
+            disqualifiedOf[challengeId],
+            _bestSeq[challengeId]
+        );
     }
 
     /// @notice A player's whole arena record in one call: entered,
@@ -1601,7 +1534,14 @@ contract Arena {
             Challenge storage c = _challenges[challengeId];
             if (disqualifiedOf[challengeId][player]) ++profile.disqualifications;
             profile.claimable += claimableOf[challengeId][player];
-            (uint256 rank,,) = _rankOf(challengeId, c, player);
+            (uint256 rank,,) = Ranking.rankOf(
+                c,
+                player,
+                bestOf[challengeId],
+                finalScoreOf[challengeId],
+                disqualifiedOf[challengeId],
+                _bestSeq[challengeId]
+            );
             if (rank == 0) continue;
             if (c.finalized) {
                 if (!c.hiddenVoided && rank == 1) ++profile.wins;
