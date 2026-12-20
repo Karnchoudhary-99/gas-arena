@@ -12,6 +12,7 @@ import {Settlement} from "./libraries/Settlement.sol";
 import {HiddenRound} from "./libraries/HiddenRound.sol";
 import {Tags} from "./libraries/Tags.sol";
 import {Scoring} from "./libraries/Scoring.sol";
+import {Creation} from "./libraries/Creation.sol";
 import {Challenge, Season, Submission, PlayerProfile, CreatorProfile, SubmissionPreview} from "./ArenaTypes.sol";
 
 /// @title Arena
@@ -352,7 +353,9 @@ contract Arena {
         uint256 deadline
     ) external returns (uint256 challengeId) {
         uint16[] memory noShares = new uint16[](0);
-        return _createChallenge(title, inputs, expectedReturnHashes, gasCapPerVector, deadline, 0, noShares, 0);
+        challengeId =
+            Creation.create(_challenges, title, inputs, expectedReturnHashes, gasCapPerVector, deadline, 0, noShares);
+        _creatorChallenges[msg.sender].push(challengeId);
     }
 
     /// @notice Register a challenge with prizes. `msg.value` seeds
@@ -373,75 +376,16 @@ contract Arena {
         uint256 entryFee,
         uint16[] calldata prizeSharesBps
     ) external payable returns (uint256 challengeId) {
-        _validateShares(prizeSharesBps);
-        return _createChallenge(
-            title, inputs, expectedReturnHashes, gasCapPerVector, deadline, entryFee, prizeSharesBps, msg.value
+        challengeId = Creation.create(
+            _challenges, title, inputs, expectedReturnHashes, gasCapPerVector, deadline, entryFee, prizeSharesBps
         );
-    }
-
-    /// @dev Shares are either empty (winner-take-all) or a complete
-    ///   split: bounded ranks, no zero share (a paid rank that pays
-    ///   nothing is a configuration mistake, not a prize), and a
-    ///   sum of exactly 100% so no part of the pool is unassigned.
-    function _validateShares(uint16[] calldata shares) internal pure {
-        if (shares.length == 0) return;
-        if (shares.length > MAX_PRIZE_RANKS) revert InvalidPrizeShares();
-        uint256 sum = 0;
-        for (uint256 i = 0; i < shares.length; ++i) {
-            if (shares[i] == 0) revert InvalidPrizeShares();
-            sum += shares[i];
-        }
-        if (sum != BPS) revert InvalidPrizeShares();
-    }
-
-    function _createChallenge(
-        string calldata title,
-        bytes[] calldata inputs,
-        bytes32[] calldata expectedReturnHashes,
-        uint256 gasCapPerVector,
-        uint256 deadline,
-        uint256 entryFee,
-        uint16[] memory prizeSharesBps,
-        uint256 seedPool
-    ) internal returns (uint256 challengeId) {
-        uint256 titleBytes = bytes(title).length;
-        if (titleBytes == 0) revert EmptyTitle();
-        if (titleBytes > MAX_TITLE_BYTES) revert TitleTooLong();
-        if (inputs.length == 0) revert NoVectors();
-        if (inputs.length > MAX_VECTORS) revert TooManyVectors();
-        if (inputs.length != expectedReturnHashes.length) revert VectorLengthMismatch();
-        if (gasCapPerVector == 0) revert ZeroGasCap();
-        if (gasCapPerVector > MAX_GAS_CAP_PER_VECTOR) revert GasCapTooLarge(gasCapPerVector);
-        if (deadline <= block.timestamp) revert DeadlineInPast();
-        for (uint256 i = 0; i < inputs.length; ++i) {
-            if (inputs[i].length > MAX_INPUT_BYTES) revert InputTooLarge(i);
-        }
-
-        challengeId = _challenges.length;
-        Challenge storage c = _challenges.push();
-        c.creator = msg.sender;
-        c.title = title;
-        for (uint256 i = 0; i < inputs.length; ++i) {
-            c.inputs.push(inputs[i]);
-            c.expectedReturnHashes.push(expectedReturnHashes[i]);
-        }
-        c.gasCapPerVector = gasCapPerVector;
-        c.deadline = deadline;
-        c.entryFee = entryFee;
-        c.prizePool = seedPool;
-        if (seedPool > 0) {
-            Settlement.recordContribution(challengeId, c, msg.sender, seedPool, contributionOf[challengeId]);
-        }
-        for (uint256 i = 0; i < prizeSharesBps.length; ++i) {
-            c.prizeSharesBps.push(prizeSharesBps[i]);
-        }
-
         _creatorChallenges[msg.sender].push(challengeId);
-
-        // Emit from storage: with eight parameters in scope, naming
-        // the calldata locals again here overflows the stack.
-        emit ChallengeCreated(challengeId, c.creator, c.title, c.inputs.length, c.deadline);
-        if (c.prizePool > 0) emit PrizeAdded(challengeId, c.creator, c.prizePool, c.prizePool);
+        if (msg.value > 0) {
+            Settlement.recordContribution(
+                challengeId, _challenges[challengeId], msg.sender, msg.value, contributionOf[challengeId]
+            );
+            emit PrizeAdded(challengeId, msg.sender, msg.value, msg.value);
+        }
     }
 
     /// @notice Score a deployed solution contract against a challenge.
