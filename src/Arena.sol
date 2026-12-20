@@ -1346,6 +1346,41 @@ contract Arena {
         return Tags.hasTag(_challenge(challengeId), tag);
     }
 
+    /// @notice How many challenges carry `tag`. An invalid or
+    ///   unknown tag counts zero — it was never indexable, so it
+    ///   was never indexed.
+    function tagChallengeCount(string calldata tag) external view returns (uint256) {
+        return _challengesByTag[keccak256(bytes(tag))].length;
+    }
+
+    /// @notice Challenges carrying `tag`, in tagging order, paged
+    ///   like {getPlayers}, with the tag's total for "page 1 of
+    ///   N". Every lifecycle state is included — this is the
+    ///   topic archive; {openChallengesByTag} is the playable
+    ///   subset. Unknown tags page empty with total zero.
+    function challengesByTag(string calldata tag, uint256 offset, uint256 limit)
+        external
+        view
+        returns (uint256[] memory page, uint256 total)
+    {
+        uint256[] storage ids = _challengesByTag[keccak256(bytes(tag))];
+        return (_pageIds(ids, offset, limit), ids.length);
+    }
+
+    /// @notice Open challenges carrying `tag`, soonest deadline
+    ///   first (ties keep tagging order), paged, with the total
+    ///   open count. Open means exactly what {submit} accepts —
+    ///   the {openChallenges} rule narrowed to one tag, so a
+    ///   client can render "arrays, closing soonest" from state
+    ///   alone and the scan is bounded by the tag's popularity.
+    function openChallengesByTag(string calldata tag, uint256 offset, uint256 limit)
+        external
+        view
+        returns (uint256[] memory page, uint256 totalOpen)
+    {
+        return Tags.openChallengesByTag(_challengesByTag[keccak256(bytes(tag))], _challenges, offset, limit);
+    }
+
     /// @dev One page of a stored id list.
     function _pageIds(uint256[] storage ids, uint256 offset, uint256 limit)
         internal
