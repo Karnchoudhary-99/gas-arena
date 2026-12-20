@@ -33,6 +33,19 @@ library Cards {
     error UnknownChallenge(uint256 challengeId);
     error TooManyCards(uint256 requested);
 
+    /// @notice One challenge as a card; unknown ids revert
+    ///   UnknownChallenge, like every other entry point.
+    function card(
+        Challenge[] storage challenges,
+        uint256 challengeId,
+        mapping(uint256 => mapping(address => uint256)) storage bestOf,
+        mapping(uint256 => mapping(address => uint256)) storage finalScoreOf,
+        mapping(uint256 => mapping(address => bool)) storage disqualifiedOf,
+        mapping(uint256 => mapping(address => uint256)) storage bestSeq
+    ) external view returns (ChallengeCard memory) {
+        return _card(challenges, challengeId, bestOf, finalScoreOf, disqualifiedOf, bestSeq);
+    }
+
     /// @notice Cards for `ids`, in the order asked — the batch a
     ///   client makes after paging an id feed. Duplicate ids are
     ///   answered as asked (the caller owns its list); an unknown
