@@ -45,8 +45,9 @@ by construction (see [scoring.md](scoring.md)).
 | Square root, exactly (10 vectors) | 492,560 | 23,198 | 95% |
 | Power, by squaring (9 vectors) | 152,051 | 20,510 | 86% |
 | Triangular, closed form (8 vectors) | 347,274 | 10,558 | 96% |
+| GCD, by remainder (8 vectors) | 152,152 | 9,738 | 93% |
 
-The seven golfing lessons differ on purpose: SumArray is about
+The eight golfing lessons differ on purpose: SumArray is about
 avoiding the memory copy (walk calldata directly), PopCount is
 about replacing a loop with parallel bit tricks (SWAR), SortEight
 is about fixed size enabling a branch-free sorting network (19
@@ -60,7 +61,11 @@ doubles the exponent already covered, so the cost tracks the
 exponent's bit length instead of the exponent, and Triangular
 is about the closed form: pairing terms turns an O(n)
 accumulation into one multiplication, the widest ratio of the
-seven because the loop's cost is the input itself. See
+eight because the loop's cost is the input itself, and GCD is
+about the strength of a step: the same Euclid algorithm pays
+per unit of quotient by subtraction and per bit by remainder,
+because one modulo does a whole run of subtractions at once.
+See
 [examples.md](examples.md) for the full
 catalog.
 

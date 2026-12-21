@@ -11,12 +11,12 @@ import {FibonacciNaive, FibonacciOptimized} from "../src/examples/Fibonacci.sol"
 import {SqrtNaive, SqrtOptimized} from "../src/examples/Sqrt.sol";
 import {PowerNaive, PowerOptimized} from "../src/examples/Power.sol";
 import {TriangularNaive, TriangularOptimized} from "../src/examples/Triangular.sol";
+import {GcdNaive, GcdOptimized} from "../src/examples/Gcd.sol";
 
 /// @notice The bundled challenges side by side, using the exact
 ///   vectors the deploy script seeds: naive vs golfed on SumArray,
-///   PopCount, SortEight, Fibonacci, Square root, Power and
-///   Triangular, with
-///   percentage saved.
+///   PopCount, SortEight, Fibonacci, Square root, Power,
+///   Triangular and GCD, with percentage saved.
 ///   Simulation
 ///   only:
 ///     forge script script/ExamplesDemo.s.sol
@@ -114,6 +114,19 @@ contract ExamplesDemo is Script {
             deadline,
             address(new TriangularNaive()),
             address(new TriangularOptimized())
+        );
+
+        (inputs, expected) = ExampleChallenges.gcdVectors();
+        _show(
+            arena,
+            "GCD            ",
+            ExampleChallenges.GCD_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.GCD_GAS_CAP,
+            deadline,
+            address(new GcdNaive()),
+            address(new GcdOptimized())
         );
     }
 

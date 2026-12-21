@@ -11,6 +11,7 @@ import {FibonacciNaive, FibonacciOptimized} from "../src/examples/Fibonacci.sol"
 import {SqrtNaive, SqrtOptimized} from "../src/examples/Sqrt.sol";
 import {PowerNaive, PowerOptimized} from "../src/examples/Power.sol";
 import {TriangularNaive, TriangularOptimized} from "../src/examples/Triangular.sol";
+import {GcdNaive, GcdOptimized} from "../src/examples/Gcd.sol";
 
 /// @notice Gas benchmarks for the arena's own operations. A gas
 ///   golfing platform should know what its own transactions cost:
@@ -153,7 +154,7 @@ contract GasBenchmarksTest is Test {
         assertLt(used, 300_000);
     }
 
-    /// @notice The seven bundled examples, scored exactly as the
+    /// @notice The eight bundled examples, scored exactly as the
     ///   demo scores them. Ratios are asserted, not exact scores,
     ///   so a compiler bump that shifts every score a little does
     ///   not break the suite; the snapshot catches the drift.
@@ -184,7 +185,7 @@ contract GasBenchmarksTest is Test {
         uint256 sqrtGolf = _scoreSqrt(address(new SqrtOptimized()));
         console.log("Square root naive/golf", sqrtNaive, sqrtGolf);
         // 128 binary-search steps per vector against Newton's
-        // handful: the naive total is the largest of the seven.
+        // handful: the naive total is the largest of the eight.
         assertLt(sqrtGolf * 10, sqrtNaive);
 
         uint256 powerNaive = _scorePower(address(new PowerNaive()));
@@ -199,8 +200,16 @@ contract GasBenchmarksTest is Test {
         console.log("Triangular naive/golf", triangularNaive, triangularGolf);
         // One addition per term (up to 1_000) against one
         // multiplication per vector: the widest ratio of the
-        // seven, because the loop's cost is the input itself.
+        // eight, because the loop's cost is the input itself.
         assertLt(triangularGolf * 20, triangularNaive);
+
+        uint256 gcdNaive = _scoreGcd(address(new GcdNaive()));
+        uint256 gcdGolf = _scoreGcd(address(new GcdOptimized()));
+        console.log("GCD naive/golf", gcdNaive, gcdGolf);
+        // A thousand subtractions for the consecutive pair
+        // against three remainders: one modulo replaces a whole
+        // run of subtractions at once.
+        assertLt(gcdGolf * 10, gcdNaive);
     }
 
     function _scoreSum(address solution) internal returns (uint256) {
@@ -270,6 +279,15 @@ contract GasBenchmarksTest is Test {
             expected,
             ExampleChallenges.TRIANGULAR_GAS_CAP,
             block.timestamp + 1 days
+        );
+        vm.prank(alice);
+        return arena.submit(id, solution);
+    }
+
+    function _scoreGcd(address solution) internal returns (uint256) {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.gcdVectors();
+        uint256 id = arena.createChallenge(
+            ExampleChallenges.GCD_TITLE, inputs, expected, ExampleChallenges.GCD_GAS_CAP, block.timestamp + 1 days
         );
         vm.prank(alice);
         return arena.submit(id, solution);
