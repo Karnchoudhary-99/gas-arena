@@ -47,10 +47,19 @@ contract DeployTest is Test {
         assertEq(arraysTotal, 2);
         assertEq(arraysFeed.length, 2);
 
-        // Seeded challenges are free and immediately playable.
+        // Seeded challenges are free entry, no prize pool.
         (uint256 entryFee, uint256 pool,,) = arena.getPrizeInfo(sumId);
         assertEq(entryFee, 0);
         assertEq(pool, 0);
+    }
+
+    /// @notice Every seeded challenge accepts its golfed solution
+    ///   immediately — a fresh deployment is playable, not just
+    ///   well-labelled. Split from the season test above because
+    ///   holding all six ids plus four submissions in one frame
+    ///   overflowed the compiler stack.
+    function test_seededChallengesAreImmediatelyPlayable() public {
+        (Arena arena,, uint256 sumId, uint256 popId, uint256 sortId, uint256 fibId) = deployer.deploy(true, 7, 14);
         address player = makeAddr("player");
         vm.prank(player);
         assertGt(arena.submit(sumId, address(new SumArrayOptimized())), 0);
