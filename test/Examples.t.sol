@@ -12,6 +12,7 @@ import {SqrtNaive, SqrtOptimized} from "../src/examples/Sqrt.sol";
 import {PowerNaive, PowerOptimized} from "../src/examples/Power.sol";
 import {TriangularNaive, TriangularOptimized} from "../src/examples/Triangular.sol";
 import {GcdNaive, GcdOptimized} from "../src/examples/Gcd.sol";
+import {ReverseBitsNaive, ReverseBitsOptimized} from "../src/examples/ReverseBits.sol";
 
 contract ExamplesTest is Test {
     Arena internal arena;
@@ -31,6 +32,8 @@ contract ExamplesTest is Test {
     TriangularOptimized internal triangularOptimized;
     GcdNaive internal gcdNaive;
     GcdOptimized internal gcdOptimized;
+    ReverseBitsNaive internal reverseNaive;
+    ReverseBitsOptimized internal reverseOptimized;
 
     function setUp() public {
         arena = new Arena();
@@ -50,6 +53,8 @@ contract ExamplesTest is Test {
         triangularOptimized = new TriangularOptimized();
         gcdNaive = new GcdNaive();
         gcdOptimized = new GcdOptimized();
+        reverseNaive = new ReverseBitsNaive();
+        reverseOptimized = new ReverseBitsOptimized();
     }
 
     function test_popCountKnownValues() public view {
@@ -525,5 +530,58 @@ contract ExamplesTest is Test {
         // vector alone costs the subtraction form a thousand
         // steps, while the remainder form pays per bit.
         assertLt(golfScore * 5, naiveScore);
+    }
+
+    function test_reverseBitsKnownValues() public view {
+        // Fixed points: the empty word and the full word mirror
+        // to themselves.
+        assertEq(_reverse(reverseOptimized, 0), 0);
+        assertEq(_reverse(reverseNaive, 0), 0);
+        assertEq(_reverse(reverseOptimized, type(uint256).max), type(uint256).max);
+        // Single bits land at the mirrored index.
+        assertEq(_reverse(reverseOptimized, 1), uint256(1) << 255);
+        assertEq(_reverse(reverseOptimized, uint256(1) << 255), 1);
+        assertEq(_reverse(reverseOptimized, 2), uint256(1) << 254);
+        assertEq(_reverse(reverseNaive, 3), (uint256(1) << 255) | (uint256(1) << 254));
+        // The alternating patterns mirror into each other.
+        assertEq(
+            _reverse(reverseOptimized, 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa),
+            0x5555555555555555555555555555555555555555555555555555555555555555
+        );
+        assertEq(
+            _reverse(reverseOptimized, 0x5555555555555555555555555555555555555555555555555555555555555555),
+            0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        );
+    }
+
+    /// @notice The SWAR swaps are only trustworthy because this
+    ///   fuzz proves them against the bit loop and the
+    ///   independent bit-placement reference over the full
+    ///   256-bit domain — a wrong mask digit breaks some input
+    ///   here even when the hand-checked vectors pass.
+    function testFuzz_reverseBitsOptimizedMatchesNaiveAndReference(uint256 x) public view {
+        uint256 result = _reverse(reverseOptimized, x);
+        assertEq(result, _reverse(reverseNaive, x));
+        assertEq(result, ExampleChallenges.referenceReverseBits(x));
+    }
+
+    /// @notice The defining properties over the full domain:
+    ///   mirroring twice is the identity, the set-bit count is
+    ///   preserved, and mirroring distributes over XOR — the
+    ///   permutation is linear, so any stage that dropped or
+    ///   duplicated a bit breaks one of these at once.
+    function testFuzz_reverseBitsPropertiesOverFullDomain(uint256 x, uint256 y) public view {
+        uint256 result = _reverse(reverseOptimized, x);
+        assertEq(_reverse(reverseOptimized, result), x);
+        assertEq(ExampleChallenges.referencePopCount(result), ExampleChallenges.referencePopCount(x));
+        assertEq(_reverse(reverseOptimized, x ^ y), result ^ _reverse(reverseOptimized, y));
+    }
+
+    function _reverse(ReverseBitsOptimized solution, uint256 x) internal view returns (uint256) {
+        return abi.decode(solution.solve(abi.encode(x)), (uint256));
+    }
+
+    function _reverse(ReverseBitsNaive solution, uint256 x) internal view returns (uint256) {
+        return abi.decode(solution.solve(abi.encode(x)), (uint256));
     }
 }
