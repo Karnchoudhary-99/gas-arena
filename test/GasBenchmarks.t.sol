@@ -8,6 +8,7 @@ import {SumArrayNaive, SumArrayOptimized} from "../src/examples/SumArray.sol";
 import {PopCountNaive, PopCountOptimized} from "../src/examples/PopCount.sol";
 import {SortEightNaive, SortEightOptimized} from "../src/examples/SortEight.sol";
 import {FibonacciNaive, FibonacciOptimized} from "../src/examples/Fibonacci.sol";
+import {SqrtNaive, SqrtOptimized} from "../src/examples/Sqrt.sol";
 
 /// @notice Gas benchmarks for the arena's own operations. A gas
 ///   golfing platform should know what its own transactions cost:
@@ -150,7 +151,7 @@ contract GasBenchmarksTest is Test {
         assertLt(used, 300_000);
     }
 
-    /// @notice The four bundled examples, scored exactly as the
+    /// @notice The five bundled examples, scored exactly as the
     ///   demo scores them. Ratios are asserted, not exact scores,
     ///   so a compiler bump that shifts every score a little does
     ///   not break the suite; the snapshot catches the drift.
@@ -174,8 +175,15 @@ contract GasBenchmarksTest is Test {
         uint256 fibGolf = _scoreFib(address(new FibonacciOptimized()));
         console.log("Fibonacci naive/golf", fibNaive, fibGolf);
         // O(n) loop against O(log n) doubling over vectors up to
-        // n = 370: the widest ratio of the four after PopCount.
+        // n = 370: the widest ratio of the five after PopCount.
         assertLt(fibGolf * 5, fibNaive);
+
+        uint256 sqrtNaive = _scoreSqrt(address(new SqrtNaive()));
+        uint256 sqrtGolf = _scoreSqrt(address(new SqrtOptimized()));
+        console.log("Square root naive/golf", sqrtNaive, sqrtGolf);
+        // 128 binary-search steps per vector against Newton's
+        // handful: the naive total is the largest of the five.
+        assertLt(sqrtGolf * 10, sqrtNaive);
     }
 
     function _scoreSum(address solution) internal returns (uint256) {
@@ -205,6 +213,15 @@ contract GasBenchmarksTest is Test {
             expected,
             ExampleChallenges.FIBONACCI_GAS_CAP,
             block.timestamp + 1 days
+        );
+        vm.prank(alice);
+        return arena.submit(id, solution);
+    }
+
+    function _scoreSqrt(address solution) internal returns (uint256) {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.sqrtVectors();
+        uint256 id = arena.createChallenge(
+            ExampleChallenges.SQRT_TITLE, inputs, expected, ExampleChallenges.SQRT_GAS_CAP, block.timestamp + 1 days
         );
         vm.prank(alice);
         return arena.submit(id, solution);
