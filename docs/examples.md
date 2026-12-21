@@ -1,6 +1,6 @@
 # Bundled example challenges
 
-Eight challenges ship with the arena and are seeded into Season 1
+Nine challenges ship with the arena and are seeded into Season 1
 by the deploy script (free entry, no prize pool). Each pairs a
 straightforward solution with a golfed one, and each teaches a
 different lesson — the scores below are the summed measured gas
@@ -21,6 +21,7 @@ forge script script/ExamplesDemo.s.sol
 | Power, by squaring | 9 | 152,051 | 20,510 | 86% | Reuse: squaring doubles the exponent covered |
 | Triangular, closed form | 8 | 347,274 | 10,558 | 96% | Closed form: pairing terms removes the loop |
 | GCD, by remainder | 8 | 152,152 | 9,738 | 93% | One modulo replaces a run of subtractions |
+| Reverse the bits | 8 | 182,304 | 10,776 | 94% | Divide and conquer: swap blocks, not bits |
 
 The canonical vectors live in `src/examples/ExampleChallenges.sol`
 and are shared by the deploy script, the demo and the tests, so
@@ -102,7 +103,7 @@ fuzzes it against the binary search over the whole uint256 range
 and checks the defining property r² ≤ x < (r+1)² in division
 form — the form that cannot overflow where (r+1)² itself would
 wrap. At 492,560 vs 23,198 gas it is the largest naive total of
-the eight, and the lesson is convergence rate: an algorithm that
+the nine, and the lesson is convergence rate: an algorithm that
 learns from the input's size beats one that searches blind.
 
 ## Power, by squaring
@@ -156,7 +157,7 @@ when the answer itself does not fit. The test suite fuzzes the
 closed form against the loop where the loop can reach, and
 against the defining recurrence T(n) − T(n − 1) = n over the
 full domain where it cannot. At 347,274 vs 10,558 gas (96%
-saved) it is the widest ratio of the eight.
+saved) it is the widest ratio of the nine.
 
 ## GCD, by remainder
 
@@ -188,3 +189,33 @@ matter, scaling both inputs scales the answer — over the full
 domain where they cannot. At 152,152 vs 9,738 gas (93% saved)
 the lesson is that the same algorithm, with a stronger step,
 is a different cost class.
+
+## Reverse the bits
+
+Input `abi.encode(uint256 x)`, output `abi.encode(reverse(x))` —
+bit i of the input becomes bit 255 − i of the output, defined for
+every uint256 with no domain boundary. Vectors run from the fixed
+points a reader can check by hand (0 and the full word mirror to
+themselves) through single bits at each end and the alternating
+patterns 0xaa.. and 0x55.., which mirror into each other, to an
+irregular word whose mirror is derived by the reference
+bit-placement in `ExampleChallenges.sol`, never hand-typed.
+
+The naive solution shifts the answer left and pulls in the next
+input bit, 256 iterations for every vector — it pays full price
+for the long runs of zeros in a small input exactly as it does
+for a dense word. The golfed one divides and conquers over the
+whole word at once (SWAR): swap every adjacent pair of bits
+(mask 0101...), then every adjacent pair of 2-bit blocks
+(0011...), then 4, 8, 16, 32 and 64-bit blocks, and finally the
+two 128-bit halves. Eight masked stages, each two shifts, two
+ANDs and an OR, perform the same permutation the loop does one
+bit at a time. The test suite fuzzes the swaps against the loop
+and the independent bit-placement reference over the full
+domain — a single wrong mask digit breaks some input there even
+when the hand-checked vectors pass — and against the defining
+properties: mirroring twice is the identity, the set-bit count
+is preserved, and mirroring distributes over XOR. At 182,304 vs
+10,776 gas (94% saved) the lesson pairs with Count the set bits:
+when the work is per-bit, look for the form that does every bit
+at once.
