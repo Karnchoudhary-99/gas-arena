@@ -8,10 +8,12 @@ import {PopCountNaive, PopCountOptimized} from "../src/examples/PopCount.sol";
 import {SumArrayNaive, SumArrayOptimized} from "../src/examples/SumArray.sol";
 import {SortEightNaive, SortEightOptimized} from "../src/examples/SortEight.sol";
 import {FibonacciNaive, FibonacciOptimized} from "../src/examples/Fibonacci.sol";
+import {SqrtNaive, SqrtOptimized} from "../src/examples/Sqrt.sol";
 
 /// @notice The bundled challenges side by side, using the exact
 ///   vectors the deploy script seeds: naive vs golfed on SumArray,
-///   PopCount, SortEight and Fibonacci, with the percentage saved.
+///   PopCount, SortEight, Fibonacci and Square root, with the
+///   percentage saved.
 ///   Simulation
 ///   only:
 ///     forge script script/ExamplesDemo.s.sol
@@ -20,56 +22,69 @@ contract ExamplesDemo is Script {
         Arena arena = new Arena();
         uint256 deadline = block.timestamp + 1 days;
 
-        (bytes[] memory sumInputs, bytes32[] memory sumExpected) = ExampleChallenges.sumVectors();
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.sumVectors();
         _show(
             arena,
             "Sum the array  ",
             ExampleChallenges.SUM_TITLE,
-            sumInputs,
-            sumExpected,
+            inputs,
+            expected,
             ExampleChallenges.SUM_GAS_CAP,
             deadline,
             address(new SumArrayNaive()),
             address(new SumArrayOptimized())
         );
 
-        (bytes[] memory popInputs, bytes32[] memory popExpected) = ExampleChallenges.popCountVectors();
+        (inputs, expected) = ExampleChallenges.popCountVectors();
         _show(
             arena,
             "Count set bits ",
             ExampleChallenges.POPCOUNT_TITLE,
-            popInputs,
-            popExpected,
+            inputs,
+            expected,
             ExampleChallenges.POPCOUNT_GAS_CAP,
             deadline,
             address(new PopCountNaive()),
             address(new PopCountOptimized())
         );
 
-        (bytes[] memory sortInputs, bytes32[] memory sortExpected) = ExampleChallenges.sortVectors();
+        (inputs, expected) = ExampleChallenges.sortVectors();
         _show(
             arena,
             "Sort eight     ",
             ExampleChallenges.SORT_TITLE,
-            sortInputs,
-            sortExpected,
+            inputs,
+            expected,
             ExampleChallenges.SORT_GAS_CAP,
             deadline,
             address(new SortEightNaive()),
             address(new SortEightOptimized())
         );
 
-        (bytes[] memory fibInputs, bytes32[] memory fibExpected) = ExampleChallenges.fibonacciVectors();
+        (inputs, expected) = ExampleChallenges.fibonacciVectors();
         _show(
             arena,
             "Fibonacci      ",
             ExampleChallenges.FIBONACCI_TITLE,
-            fibInputs,
-            fibExpected,
+            inputs,
+            expected,
             ExampleChallenges.FIBONACCI_GAS_CAP,
             deadline,
             address(new FibonacciNaive()),
             address(new FibonacciOptimized())
+        );
+
+        (inputs, expected) = ExampleChallenges.sqrtVectors();
+        _show(
+            arena,
+            "Square root    ",
+            ExampleChallenges.SQRT_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.SQRT_GAS_CAP,
+            deadline,
+            address(new SqrtNaive()),
+            address(new SqrtOptimized())
         );
     }
 
