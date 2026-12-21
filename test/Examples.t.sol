@@ -9,6 +9,7 @@ import {SumArrayNaive, SumArrayOptimized} from "../src/examples/SumArray.sol";
 import {SortEightNaive, SortEightOptimized} from "../src/examples/SortEight.sol";
 import {FibonacciNaive, FibonacciOptimized} from "../src/examples/Fibonacci.sol";
 import {SqrtNaive, SqrtOptimized} from "../src/examples/Sqrt.sol";
+import {PowerNaive, PowerOptimized} from "../src/examples/Power.sol";
 
 contract ExamplesTest is Test {
     Arena internal arena;
@@ -22,6 +23,8 @@ contract ExamplesTest is Test {
     FibonacciOptimized internal fibOptimized;
     SqrtNaive internal sqrtNaive;
     SqrtOptimized internal sqrtOptimized;
+    PowerNaive internal powerNaive;
+    PowerOptimized internal powerOptimized;
 
     function setUp() public {
         arena = new Arena();
@@ -35,6 +38,8 @@ contract ExamplesTest is Test {
         fibOptimized = new FibonacciOptimized();
         sqrtNaive = new SqrtNaive();
         sqrtOptimized = new SqrtOptimized();
+        powerNaive = new PowerNaive();
+        powerOptimized = new PowerOptimized();
     }
 
     function test_popCountKnownValues() public view {
@@ -275,5 +280,61 @@ contract ExamplesTest is Test {
         // from 0 to 2^256 - 1, and Newton settles each in a
         // handful of steps where binary search always pays 128.
         assertLt(golfScore * 3, naiveScore);
+    }
+
+    function test_powerKnownValues() public view {
+        // The empty product: anything to the power 0 is 1,
+        // including 0 ** 0 by the stated convention.
+        assertEq(_power(powerOptimized, 0, 0), 1);
+        assertEq(_power(powerNaive, 0, 0), 1);
+        assertEq(_power(powerOptimized, 0, 5), 0);
+        assertEq(_power(powerOptimized, 2, 10), 1024);
+        assertEq(_power(powerOptimized, 3, 20), 3_486_784_401);
+        assertEq(_power(powerNaive, 10, 30), 1e30);
+        assertEq(_power(powerOptimized, 1, 500), 1);
+    }
+
+    /// @notice Squaring is only trustworthy because this fuzz
+    ///   proves it against the naive loop and the independent
+    ///   reference. Bounds keep every result inside uint256
+    ///   (100 ** 30 = 1e60) so the comparison is about the
+    ///   answer, not about who reverts first.
+    function testFuzz_powerOptimizedMatchesNaiveAndReference(uint256 base, uint256 exponent) public view {
+        base = bound(base, 0, 100);
+        exponent = bound(exponent, 0, 30);
+        uint256 result = _power(powerOptimized, base, exponent);
+        assertEq(result, _power(powerNaive, base, exponent));
+        assertEq(result, ExampleChallenges.referencePower(base, exponent));
+    }
+
+    /// @notice The domain edges: 2 ** 255 and 10 ** 77 are the
+    ///   largest powers of two and ten that fit, so both
+    ///   solutions return them exactly and both revert one step
+    ///   past. A huge base to the power 1 must return the base —
+    ///   the squaring loop never squares a factor it will not
+    ///   use, so it cannot overflow on an answer that fits.
+    function test_powerDomainBoundary() public {
+        assertEq(_power(powerOptimized, 2, 255), 1 << 255);
+        assertEq(_power(powerNaive, 2, 255), 1 << 255);
+        assertEq(_power(powerOptimized, 10, 77), 1e77);
+        assertEq(_power(powerOptimized, type(uint256).max, 1), type(uint256).max);
+        assertEq(_power(powerOptimized, type(uint256).max, 0), 1);
+
+        vm.expectRevert();
+        powerOptimized.solve(abi.encode(uint256(2), uint256(256)));
+        vm.expectRevert();
+        powerNaive.solve(abi.encode(uint256(2), uint256(256)));
+        vm.expectRevert();
+        powerOptimized.solve(abi.encode(uint256(10), uint256(78)));
+        vm.expectRevert();
+        powerNaive.solve(abi.encode(uint256(10), uint256(78)));
+    }
+
+    function _power(PowerOptimized solution, uint256 base, uint256 exponent) internal view returns (uint256) {
+        return abi.decode(solution.solve(abi.encode(base, exponent)), (uint256));
+    }
+
+    function _power(PowerNaive solution, uint256 base, uint256 exponent) internal view returns (uint256) {
+        return abi.decode(solution.solve(abi.encode(base, exponent)), (uint256));
     }
 }
