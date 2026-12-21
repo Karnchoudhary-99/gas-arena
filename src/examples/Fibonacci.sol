@@ -17,16 +17,21 @@ import {ISolution} from "../ISolution.sol";
 ///   recurrence. Checked arithmetic is the domain guard here: the
 ///   addition that would produce fib(371) overflows and reverts,
 ///   and it is reached after at most 371 iterations however large
-///   n is, so a hostile n cannot make this loop run away.
+///   n is, so a hostile n cannot make this loop run away. The loop
+///   stops one step early and returns b, so fib(370) itself is
+///   reachable — carrying the pair one step further would compute
+///   the unrepresentable fib(371) as a side effect and overflow
+///   on a legal input.
 contract FibonacciNaive is ISolution {
     function solve(bytes calldata input) external pure returns (bytes memory) {
         uint256 n = abi.decode(input, (uint256));
+        if (n == 0) return abi.encode(uint256(0));
         uint256 a = 0;
         uint256 b = 1;
-        for (uint256 i = 0; i < n; ++i) {
+        for (uint256 i = 1; i < n; ++i) {
             (a, b) = (b, a + b);
         }
-        return abi.encode(a);
+        return abi.encode(b);
     }
 }
 
