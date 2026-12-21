@@ -41,11 +41,11 @@ state itself, so nobody has to trust a scoreboard server.
       re-scored permissionlessly — overfitters are disqualified,
       a withheld reveal voids the challenge with refunds
 - [x] Deploy + demo scripts: `script/Deploy.s.sol` deploys the
-      arena and seeds Season 1 with the seven example
+      arena and seeds Season 1 with the eight example
       challenges (SumArray, PopCount — naive bit loop vs SWAR,
       95% saved — SortEight, bubble sort vs a 19-comparator
-      sorting network, 79% saved, Fibonacci, Square root, Power
-      and Triangular);
+      sorting network, 79% saved, Fibonacci, Square root, Power,
+      Triangular and GCD);
       anvil walkthrough and testnet steps in
       [docs/deploy.md](docs/deploy.md), demos simulated in CI
 - [x] Challenge cancellation: creator may cancel before anyone
@@ -134,6 +134,12 @@ state itself, so nobody has to trust a scoreboard server.
       n = 1,000, divide-the-even-factor-first ordering proven
       against the loop and the T(n) − T(n − 1) = n recurrence
       over the full domain) seeded into Season 1
+- [x] Eighth example challenge (GCD: subtraction Euclid vs
+      remainder Euclid, 93% saved over eight vectors to the
+      consecutive pair (1000, 999) — a thousand subtractions
+      against three remainders — proven against the subtraction
+      loop, an independent divisor search, and the divisibility
+      properties over the full domain) seeded into Season 1
 - [ ] Self-review checklist + public flip
 
 ## How scoring works
@@ -291,7 +297,7 @@ forge test                  # unit + fuzz + invariant tests
 forge build                 # compile
 forge script script/Demo.s.sol   # naive vs optimized, prizes + season settled, proxy rejected
 forge script script/HiddenDemo.s.sol  # overfitter leads publicly, hidden round disqualifies it
-forge script script/ExamplesDemo.s.sol  # seeded challenges: 66%, 95%, 79%, 85%, 95%, 86% and 96% saved
+forge script script/ExamplesDemo.s.sol  # seeded challenges: 66%, 95%, 79%, 85%, 95%, 86%, 96% and 93% saved
 forge script script/CancelDemo.s.sol    # cancel before entries: refunds pulled, entry fence
 forge script script/PracticeDemo.s.sol  # dry-run, breakdown, preview, then submit exact
 forge script script/DiscoveryDemo.s.sol  # feeds, indexes and profiles from state alone
