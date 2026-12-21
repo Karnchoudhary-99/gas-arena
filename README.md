@@ -111,6 +111,11 @@ state itself, so nobody has to trust a scoreboard server.
       internalising code constants documented numerically
       (Arena 24,440 B, 136 B margin) — see
       [docs/cards.md](docs/cards.md)
+- [x] Fourth example challenge (Fibonacci: O(n) recurrence loop
+      vs O(log n) fast doubling, 85% saved over vectors up to the
+      fib(370) domain boundary — the largest value that fits in a
+      uint256) seeded into Season 1; all four bundled challenges
+      catalogued in [docs/examples.md](docs/examples.md)
 - [ ] Self-review checklist + public flip
 
 ## How scoring works
@@ -268,7 +273,7 @@ forge test                  # unit + fuzz + invariant tests
 forge build                 # compile
 forge script script/Demo.s.sol   # naive vs optimized, prizes + season settled, proxy rejected
 forge script script/HiddenDemo.s.sol  # overfitter leads publicly, hidden round disqualifies it
-forge script script/ExamplesDemo.s.sol  # seeded challenges: 66%, 95% and 79% saved
+forge script script/ExamplesDemo.s.sol  # seeded challenges: 66%, 95%, 79% and 85% saved
 forge script script/CancelDemo.s.sol    # cancel before entries: refunds pulled, entry fence
 forge script script/PracticeDemo.s.sol  # dry-run, breakdown, preview, then submit exact
 forge script script/DiscoveryDemo.s.sol  # feeds, indexes and profiles from state alone
