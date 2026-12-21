@@ -101,6 +101,23 @@ contract ExamplesTest is Test {
         vm.prank(bob);
         uint256 sortGolfScore = arena.submit(sortId, address(sortOptimized));
         assertLt(sortGolfScore, sortNaiveScore);
+
+        (bytes[] memory fibInputs, bytes32[] memory fibExpected) = ExampleChallenges.fibonacciVectors();
+        uint256 fibId = arena.createChallenge(
+            ExampleChallenges.FIBONACCI_TITLE,
+            fibInputs,
+            fibExpected,
+            ExampleChallenges.FIBONACCI_GAS_CAP,
+            block.timestamp + 1 days
+        );
+        vm.prank(alice);
+        uint256 fibNaiveScore = arena.submit(fibId, address(fibNaive));
+        vm.prank(bob);
+        uint256 fibGolfScore = arena.submit(fibId, address(fibOptimized));
+        assertLt(fibGolfScore, fibNaiveScore);
+        // Algorithmic gap, not a constant-factor one: eight
+        // vectors up to n = 370 for a fraction of the loop's cost.
+        assertLt(fibGolfScore * 3, fibNaiveScore);
     }
 
     function test_sortEightKnownValues() public view {
