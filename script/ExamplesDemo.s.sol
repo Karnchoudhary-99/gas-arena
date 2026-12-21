@@ -7,10 +7,12 @@ import {ExampleChallenges} from "../src/examples/ExampleChallenges.sol";
 import {PopCountNaive, PopCountOptimized} from "../src/examples/PopCount.sol";
 import {SumArrayNaive, SumArrayOptimized} from "../src/examples/SumArray.sol";
 import {SortEightNaive, SortEightOptimized} from "../src/examples/SortEight.sol";
+import {FibonacciNaive, FibonacciOptimized} from "../src/examples/Fibonacci.sol";
 
 /// @notice The bundled challenges side by side, using the exact
 ///   vectors the deploy script seeds: naive vs golfed on SumArray,
-///   PopCount and SortEight, with the percentage saved. Simulation
+///   PopCount, SortEight and Fibonacci, with the percentage saved.
+///   Simulation
 ///   only:
 ///     forge script script/ExamplesDemo.s.sol
 contract ExamplesDemo is Script {
@@ -55,6 +57,19 @@ contract ExamplesDemo is Script {
             deadline,
             address(new SortEightNaive()),
             address(new SortEightOptimized())
+        );
+
+        (bytes[] memory fibInputs, bytes32[] memory fibExpected) = ExampleChallenges.fibonacciVectors();
+        _show(
+            arena,
+            "Fibonacci      ",
+            ExampleChallenges.FIBONACCI_TITLE,
+            fibInputs,
+            fibExpected,
+            ExampleChallenges.FIBONACCI_GAS_CAP,
+            deadline,
+            address(new FibonacciNaive()),
+            address(new FibonacciOptimized())
         );
     }
 
