@@ -123,6 +123,11 @@ state itself, so nobody has to trust a scoreboard server.
       seeded into Season 1; deploy now returns an ids array and
       seeds through a helper, after the fifth challenge overflowed
       the compiler stack in both frames
+- [x] Sixth example challenge (Power: O(exponent) repeated
+      multiplication vs O(log exponent) exponentiation by
+      squaring, 86% saved over nine vectors to the 2 ** 255 and
+      10 ** 77 domain edges, overflow behaviour proven identical
+      to the naive loop) seeded into Season 1
 - [ ] Self-review checklist + public flip
 
 ## How scoring works
@@ -280,7 +285,7 @@ forge test                  # unit + fuzz + invariant tests
 forge build                 # compile
 forge script script/Demo.s.sol   # naive vs optimized, prizes + season settled, proxy rejected
 forge script script/HiddenDemo.s.sol  # overfitter leads publicly, hidden round disqualifies it
-forge script script/ExamplesDemo.s.sol  # seeded challenges: 66%, 95%, 79%, 85% and 95% saved
+forge script script/ExamplesDemo.s.sol  # seeded challenges: 66%, 95%, 79%, 85%, 95% and 86% saved
 forge script script/CancelDemo.s.sol    # cancel before entries: refunds pulled, entry fence
 forge script script/PracticeDemo.s.sol  # dry-run, breakdown, preview, then submit exact
 forge script script/DiscoveryDemo.s.sol  # feeds, indexes and profiles from state alone
