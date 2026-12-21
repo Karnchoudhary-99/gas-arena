@@ -7,6 +7,7 @@ import {PopCountOptimized} from "../src/examples/PopCount.sol";
 import {SumArrayOptimized} from "../src/examples/SumArray.sol";
 import {SortEightOptimized} from "../src/examples/SortEight.sol";
 import {FibonacciOptimized} from "../src/examples/Fibonacci.sol";
+import {SqrtOptimized} from "../src/examples/Sqrt.sol";
 import {Deploy} from "../script/Deploy.s.sol";
 
 contract DeployTest is Test {
@@ -17,70 +18,82 @@ contract DeployTest is Test {
     }
 
     function test_seededDeployCreatesPlayableSeason() public {
-        (Arena arena, uint256 seasonId, uint256 sumId, uint256 popId, uint256 sortId, uint256 fibId) =
-            deployer.deploy(true, 7, 14);
+        (Arena arena, uint256[] memory ids) = deployer.deploy(true, 7, 14);
         assertEq(arena.seasonCount(), 1);
-        assertEq(arena.challengeCount(), 4);
-        (,, uint256 endsAt, uint256 challenges,) = arena.getSeason(seasonId);
-        assertEq(challenges, 4);
+        assertEq(arena.challengeCount(), 5);
+        (,, uint256 endsAt, uint256 challenges,) = arena.getSeason(ids[0]);
+        assertEq(challenges, 5);
         assertEq(endsAt, block.timestamp + 14 days);
 
-        (, string memory sumTitle,,,,,,) = arena.getChallenge(sumId);
+        (, string memory sumTitle,,,,,,) = arena.getChallenge(ids[1]);
         assertEq(sumTitle, "Sum the array");
-        (, string memory popTitle,,,,,,) = arena.getChallenge(popId);
+        (, string memory popTitle,,,,,,) = arena.getChallenge(ids[2]);
         assertEq(popTitle, "Count the set bits");
-        (, string memory sortTitle,,,,,,) = arena.getChallenge(sortId);
+        (, string memory sortTitle,,,,,,) = arena.getChallenge(ids[3]);
         assertEq(sortTitle, "Sort eight numbers");
-        (, string memory fibTitle,,,,,,) = arena.getChallenge(fibId);
+        (, string memory fibTitle,,,,,,) = arena.getChallenge(ids[4]);
         assertEq(fibTitle, "Fibonacci, fast");
+        (, string memory sqrtTitle,,,,,,) = arena.getChallenge(ids[5]);
+        assertEq(sqrtTitle, "Square root, exactly");
 
+        // Seeded challenges are free entry, no prize pool.
+        (uint256 entryFee, uint256 pool,,) = arena.getPrizeInfo(ids[1]);
+        assertEq(entryFee, 0);
+        assertEq(pool, 0);
+    }
+
+    /// @notice Seeded challenges are tagged for topic discovery from
+    ///   block one. Split from the season test above: five titles
+    ///   plus the tag assertions overflowed the compiler stack in
+    ///   one frame.
+    function test_seededChallengesAreTagged() public {
+        (Arena arena, uint256[] memory ids) = deployer.deploy(true, 7, 14);
         // Seeded challenges are tagged for topic discovery.
-        assertTrue(arena.hasTag(sumId, "arrays"));
-        assertTrue(arena.hasTag(sumId, "calldata"));
-        assertTrue(arena.hasTag(popId, "bit-tricks"));
-        assertTrue(arena.hasTag(sortId, "sorting"));
-        assertTrue(arena.hasTag(fibId, "arithmetic"));
-        assertTrue(arena.hasTag(fibId, "algorithms"));
-        assertEq(arena.tagChallengeCount("arithmetic"), 2, "PopCount and Fibonacci share the arithmetic feed");
+        assertTrue(arena.hasTag(ids[1], "arrays"));
+        assertTrue(arena.hasTag(ids[1], "calldata"));
+        assertTrue(arena.hasTag(ids[2], "bit-tricks"));
+        assertTrue(arena.hasTag(ids[3], "sorting"));
+        assertTrue(arena.hasTag(ids[4], "arithmetic"));
+        assertTrue(arena.hasTag(ids[4], "algorithms"));
+        assertTrue(arena.hasTag(ids[5], "arithmetic"));
+        assertTrue(arena.hasTag(ids[5], "algorithms"));
+        assertEq(
+            arena.tagChallengeCount("arithmetic"), 3, "PopCount, Fibonacci and Square root share the arithmetic feed"
+        );
         assertEq(arena.tagChallengeCount("arrays"), 2, "SumArray and SortEight share the arrays feed");
         (uint256[] memory arraysFeed, uint256 arraysTotal) = arena.openChallengesByTag("arrays", 0, 10);
         assertEq(arraysTotal, 2);
         assertEq(arraysFeed.length, 2);
-
-        // Seeded challenges are free entry, no prize pool.
-        (uint256 entryFee, uint256 pool,,) = arena.getPrizeInfo(sumId);
-        assertEq(entryFee, 0);
-        assertEq(pool, 0);
     }
 
     /// @notice Every seeded challenge accepts its golfed solution
     ///   immediately — a fresh deployment is playable, not just
     ///   well-labelled. Split from the season test above because
-    ///   holding all six ids plus four submissions in one frame
+    ///   holding every id plus five submissions in one frame
     ///   overflowed the compiler stack.
     function test_seededChallengesAreImmediatelyPlayable() public {
-        (Arena arena,, uint256 sumId, uint256 popId, uint256 sortId, uint256 fibId) = deployer.deploy(true, 7, 14);
+        (Arena arena, uint256[] memory ids) = deployer.deploy(true, 7, 14);
         address player = makeAddr("player");
         vm.prank(player);
-        assertGt(arena.submit(sumId, address(new SumArrayOptimized())), 0);
+        assertGt(arena.submit(ids[1], address(new SumArrayOptimized())), 0);
         vm.prank(player);
-        assertGt(arena.submit(popId, address(new PopCountOptimized())), 0);
+        assertGt(arena.submit(ids[2], address(new PopCountOptimized())), 0);
         vm.prank(player);
-        assertGt(arena.submit(sortId, address(new SortEightOptimized())), 0);
+        assertGt(arena.submit(ids[3], address(new SortEightOptimized())), 0);
         vm.prank(player);
-        assertGt(arena.submit(fibId, address(new FibonacciOptimized())), 0);
+        assertGt(arena.submit(ids[4], address(new FibonacciOptimized())), 0);
+        vm.prank(player);
+        assertGt(arena.submit(ids[5], address(new SqrtOptimized())), 0);
     }
 
     function test_unseededDeployIsBareArena() public {
-        (Arena arena, uint256 seasonId, uint256 sumId, uint256 popId, uint256 sortId, uint256 fibId) =
-            deployer.deploy(false, 7, 14);
+        (Arena arena, uint256[] memory ids) = deployer.deploy(false, 7, 14);
         assertEq(arena.seasonCount(), 0);
         assertEq(arena.challengeCount(), 0);
-        assertEq(seasonId, type(uint256).max);
-        assertEq(sumId, type(uint256).max);
-        assertEq(popId, type(uint256).max);
-        assertEq(sortId, type(uint256).max);
-        assertEq(fibId, type(uint256).max);
+        assertEq(ids.length, 6);
+        for (uint256 i = 0; i < ids.length; ++i) {
+            assertEq(ids[i], type(uint256).max);
+        }
     }
 
     function test_seededDeployRejectsImpossibleWindows() public {
