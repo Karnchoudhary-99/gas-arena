@@ -7,6 +7,7 @@ import {ExampleChallenges} from "../src/examples/ExampleChallenges.sol";
 import {PopCountNaive, PopCountOptimized} from "../src/examples/PopCount.sol";
 import {SumArrayNaive, SumArrayOptimized} from "../src/examples/SumArray.sol";
 import {SortEightNaive, SortEightOptimized} from "../src/examples/SortEight.sol";
+import {FibonacciNaive, FibonacciOptimized} from "../src/examples/Fibonacci.sol";
 
 contract ExamplesTest is Test {
     Arena internal arena;
@@ -16,6 +17,8 @@ contract ExamplesTest is Test {
     SumArrayOptimized internal sumOptimized;
     SortEightNaive internal sortNaive;
     SortEightOptimized internal sortOptimized;
+    FibonacciNaive internal fibNaive;
+    FibonacciOptimized internal fibOptimized;
 
     function setUp() public {
         arena = new Arena();
@@ -25,6 +28,8 @@ contract ExamplesTest is Test {
         sumOptimized = new SumArrayOptimized();
         sortNaive = new SortEightNaive();
         sortOptimized = new SortEightOptimized();
+        fibNaive = new FibonacciNaive();
+        fibOptimized = new FibonacciOptimized();
     }
 
     function test_popCountKnownValues() public view {
@@ -132,5 +137,31 @@ contract ExamplesTest is Test {
 
     function _pop(PopCountNaive solution, uint256 value) internal view returns (uint256) {
         return abi.decode(solution.solve(abi.encode(value)), (uint256));
+    }
+
+    function test_fibonacciKnownValues() public view {
+        assertEq(_fib(fibOptimized, 0), 0);
+        assertEq(_fib(fibOptimized, 1), 1);
+        assertEq(_fib(fibOptimized, 2), 1);
+        assertEq(_fib(fibOptimized, 10), 55);
+        assertEq(_fib(fibOptimized, 50), 12_586_269_025);
+        assertEq(_fib(fibOptimized, 100), 354_224_848_179_261_915_075);
+        assertEq(_fib(fibNaive, 100), 354_224_848_179_261_915_075);
+    }
+
+    /// @notice Fast doubling is only trustworthy because this fuzz
+    ///   proves it against the naive recurrence over the whole
+    ///   legal domain, boundary included.
+    function testFuzz_fibonacciOptimizedMatchesNaive(uint256 n) public view {
+        n = bound(n, 0, 370);
+        assertEq(_fib(fibOptimized, n), _fib(fibNaive, n));
+    }
+
+    function _fib(FibonacciOptimized solution, uint256 n) internal view returns (uint256) {
+        return abi.decode(solution.solve(abi.encode(n)), (uint256));
+    }
+
+    function _fib(FibonacciNaive solution, uint256 n) internal view returns (uint256) {
+        return abi.decode(solution.solve(abi.encode(n)), (uint256));
     }
 }
