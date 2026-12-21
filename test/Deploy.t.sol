@@ -8,6 +8,7 @@ import {SumArrayOptimized} from "../src/examples/SumArray.sol";
 import {SortEightOptimized} from "../src/examples/SortEight.sol";
 import {FibonacciOptimized} from "../src/examples/Fibonacci.sol";
 import {SqrtOptimized} from "../src/examples/Sqrt.sol";
+import {PowerOptimized} from "../src/examples/Power.sol";
 import {Deploy} from "../script/Deploy.s.sol";
 
 contract DeployTest is Test {
@@ -20,9 +21,9 @@ contract DeployTest is Test {
     function test_seededDeployCreatesPlayableSeason() public {
         (Arena arena, uint256[] memory ids) = deployer.deploy(true, 7, 14);
         assertEq(arena.seasonCount(), 1);
-        assertEq(arena.challengeCount(), 5);
+        assertEq(arena.challengeCount(), 6);
         (,, uint256 endsAt, uint256 challenges,) = arena.getSeason(ids[0]);
-        assertEq(challenges, 5);
+        assertEq(challenges, 6);
         assertEq(endsAt, block.timestamp + 14 days);
 
         (, string memory sumTitle,,,,,,) = arena.getChallenge(ids[1]);
@@ -35,6 +36,8 @@ contract DeployTest is Test {
         assertEq(fibTitle, "Fibonacci, fast");
         (, string memory sqrtTitle,,,,,,) = arena.getChallenge(ids[5]);
         assertEq(sqrtTitle, "Square root, exactly");
+        (, string memory powerTitle,,,,,,) = arena.getChallenge(ids[6]);
+        assertEq(powerTitle, "Power, by squaring");
 
         // Seeded challenges are free entry, no prize pool.
         (uint256 entryFee, uint256 pool,,) = arena.getPrizeInfo(ids[1]);
@@ -43,7 +46,7 @@ contract DeployTest is Test {
     }
 
     /// @notice Seeded challenges are tagged for topic discovery from
-    ///   block one. Split from the season test above: five titles
+    ///   block one. Split from the season test above: six titles
     ///   plus the tag assertions overflowed the compiler stack in
     ///   one frame.
     function test_seededChallengesAreTagged() public {
@@ -57,8 +60,12 @@ contract DeployTest is Test {
         assertTrue(arena.hasTag(ids[4], "algorithms"));
         assertTrue(arena.hasTag(ids[5], "arithmetic"));
         assertTrue(arena.hasTag(ids[5], "algorithms"));
+        assertTrue(arena.hasTag(ids[6], "arithmetic"));
+        assertTrue(arena.hasTag(ids[6], "algorithms"));
         assertEq(
-            arena.tagChallengeCount("arithmetic"), 3, "PopCount, Fibonacci and Square root share the arithmetic feed"
+            arena.tagChallengeCount("arithmetic"),
+            4,
+            "PopCount, Fibonacci, Square root and Power share the arithmetic feed"
         );
         assertEq(arena.tagChallengeCount("arrays"), 2, "SumArray and SortEight share the arrays feed");
         (uint256[] memory arraysFeed, uint256 arraysTotal) = arena.openChallengesByTag("arrays", 0, 10);
@@ -69,7 +76,7 @@ contract DeployTest is Test {
     /// @notice Every seeded challenge accepts its golfed solution
     ///   immediately — a fresh deployment is playable, not just
     ///   well-labelled. Split from the season test above because
-    ///   holding every id plus five submissions in one frame
+    ///   holding every id plus six submissions in one frame
     ///   overflowed the compiler stack.
     function test_seededChallengesAreImmediatelyPlayable() public {
         (Arena arena, uint256[] memory ids) = deployer.deploy(true, 7, 14);
@@ -84,13 +91,15 @@ contract DeployTest is Test {
         assertGt(arena.submit(ids[4], address(new FibonacciOptimized())), 0);
         vm.prank(player);
         assertGt(arena.submit(ids[5], address(new SqrtOptimized())), 0);
+        vm.prank(player);
+        assertGt(arena.submit(ids[6], address(new PowerOptimized())), 0);
     }
 
     function test_unseededDeployIsBareArena() public {
         (Arena arena, uint256[] memory ids) = deployer.deploy(false, 7, 14);
         assertEq(arena.seasonCount(), 0);
         assertEq(arena.challengeCount(), 0);
-        assertEq(ids.length, 6);
+        assertEq(ids.length, 7);
         for (uint256 i = 0; i < ids.length; ++i) {
             assertEq(ids[i], type(uint256).max);
         }
