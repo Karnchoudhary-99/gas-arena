@@ -303,7 +303,7 @@ forge test                  # unit + fuzz + invariant tests
 forge build                 # compile
 forge script script/Demo.s.sol   # naive vs optimized, prizes + season settled, proxy rejected
 forge script script/HiddenDemo.s.sol  # overfitter leads publicly, hidden round disqualifies it
-forge script script/ExamplesDemo.s.sol  # seeded challenges: 66%, 95%, 79%, 85%, 95%, 86%, 96% and 93% saved
+forge script script/ExamplesDemo.s.sol  # seeded challenges: 66%, 95%, 79%, 85%, 95%, 86%, 96%, 93% and 94% saved
 forge script script/CancelDemo.s.sol    # cancel before entries: refunds pulled, entry fence
 forge script script/PracticeDemo.s.sol  # dry-run, breakdown, preview, then submit exact
 forge script script/DiscoveryDemo.s.sol  # feeds, indexes and profiles from state alone
