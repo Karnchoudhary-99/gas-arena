@@ -1,9 +1,10 @@
 # Deploying gas-arena
 
 One script, `script/Deploy.s.sol`, deploys the `Arena` contract and
-(optionally) seeds Season 1 with the four bundled example challenges —
-"Sum the array", "Count the set bits", "Sort eight numbers" and
-"Fibonacci, fast" (see [examples.md](examples.md)), free entry, no
+(optionally) seeds Season 1 with the five bundled example challenges —
+"Sum the array", "Count the set bits", "Sort eight numbers",
+"Fibonacci, fast" and "Square root, exactly" (see
+[examples.md](examples.md)), free entry, no
 prize pool.
 Seeding money is deliberately not part of deployment: prize pools are
 funded afterwards with `addPrize`, by a human who meant to.
@@ -36,7 +37,7 @@ chain state matches what it claimed:
 
 ```bash
 ARENA=<printed address>
-cast call $ARENA "challengeCount()(uint256)" --rpc-url http://127.0.0.1:8545   # 4
+cast call $ARENA "challengeCount()(uint256)" --rpc-url http://127.0.0.1:8545   # 5
 cast call $ARENA "seasonCount()(uint256)"    --rpc-url http://127.0.0.1:8545   # 1
 cast call $ARENA "getChallenge(uint256)(address,string,uint256,uint256,uint256,address,uint256,uint256)" 1 \
   --rpc-url http://127.0.0.1:8545   # "Count the set bits", 6 vectors
