@@ -11,6 +11,7 @@ import {FibonacciNaive, FibonacciOptimized} from "../src/examples/Fibonacci.sol"
 import {SqrtNaive, SqrtOptimized} from "../src/examples/Sqrt.sol";
 import {PowerNaive, PowerOptimized} from "../src/examples/Power.sol";
 import {TriangularNaive, TriangularOptimized} from "../src/examples/Triangular.sol";
+import {GcdNaive, GcdOptimized} from "../src/examples/Gcd.sol";
 
 contract ExamplesTest is Test {
     Arena internal arena;
@@ -28,6 +29,8 @@ contract ExamplesTest is Test {
     PowerOptimized internal powerOptimized;
     TriangularNaive internal triangularNaive;
     TriangularOptimized internal triangularOptimized;
+    GcdNaive internal gcdNaive;
+    GcdOptimized internal gcdOptimized;
 
     function setUp() public {
         arena = new Arena();
@@ -45,6 +48,8 @@ contract ExamplesTest is Test {
         powerOptimized = new PowerOptimized();
         triangularNaive = new TriangularNaive();
         triangularOptimized = new TriangularOptimized();
+        gcdNaive = new GcdNaive();
+        gcdOptimized = new GcdOptimized();
     }
 
     function test_popCountKnownValues() public view {
@@ -440,5 +445,67 @@ contract ExamplesTest is Test {
         // n = 1_000 cost the loop one addition per term, while
         // the pairing pays one multiplication per vector.
         assertLt(golfScore * 5, naiveScore);
+    }
+
+    function test_gcdKnownValues() public view {
+        // The zero conventions, then textbook pairs.
+        assertEq(_gcd(gcdOptimized, 0, 0), 0);
+        assertEq(_gcd(gcdNaive, 0, 0), 0);
+        assertEq(_gcd(gcdOptimized, 0, 7), 7);
+        assertEq(_gcd(gcdOptimized, 7, 0), 7);
+        assertEq(_gcd(gcdOptimized, 48, 36), 12);
+        assertEq(_gcd(gcdNaive, 1071, 462), 21);
+        assertEq(_gcd(gcdOptimized, 270, 192), 6);
+        assertEq(_gcd(gcdOptimized, 9999, 3333), 3333);
+        assertEq(_gcd(gcdOptimized, 1000, 999), 1);
+        // Full-width words only the remainder form can reach:
+        // a power of two against half of it, and the largest
+        // word against itself and against zero.
+        assertEq(_gcd(gcdOptimized, 1 << 255, 1 << 254), 1 << 254);
+        assertEq(_gcd(gcdOptimized, type(uint256).max, type(uint256).max), type(uint256).max);
+        assertEq(_gcd(gcdOptimized, 0, type(uint256).max), type(uint256).max);
+    }
+
+    /// @notice The remainder form is only trustworthy because
+    ///   this fuzz proves it against the subtraction loop and
+    ///   the independent divisor search. The bound keeps both
+    ///   references cheap; the property fuzz below covers the
+    ///   full domain.
+    function testFuzz_gcdOptimizedMatchesNaiveAndReference(uint256 a, uint256 b) public view {
+        a = bound(a, 0, 2000);
+        b = bound(b, 0, 2000);
+        uint256 result = _gcd(gcdOptimized, a, b);
+        assertEq(result, _gcd(gcdNaive, a, b));
+        assertEq(result, ExampleChallenges.referenceGcd(a, b));
+    }
+
+    /// @notice Over the whole 256-bit domain, where neither
+    ///   reference can follow, the defining properties still
+    ///   can: the result divides both inputs, the order of the
+    ///   inputs does not matter, and scaling both inputs scales
+    ///   the answer. A remainder taken the wrong way round
+    ///   breaks divisibility at once.
+    function testFuzz_gcdPropertiesOverFullDomain(uint256 a, uint256 b, uint256 k) public view {
+        uint256 result = _gcd(gcdOptimized, a, b);
+        assertEq(result, _gcd(gcdOptimized, b, a));
+        if (result != 0) {
+            assertEq(a % result, 0);
+            assertEq(b % result, 0);
+        } else {
+            assertEq(a, 0);
+            assertEq(b, 0);
+        }
+        k = bound(k, 1, 1000);
+        uint256 smallA = bound(a, 0, 1e12);
+        uint256 smallB = bound(b, 0, 1e12);
+        assertEq(_gcd(gcdOptimized, k * smallA, k * smallB), k * _gcd(gcdOptimized, smallA, smallB));
+    }
+
+    function _gcd(GcdOptimized solution, uint256 a, uint256 b) internal view returns (uint256) {
+        return abi.decode(solution.solve(abi.encode(a, b)), (uint256));
+    }
+
+    function _gcd(GcdNaive solution, uint256 a, uint256 b) internal view returns (uint256) {
+        return abi.decode(solution.solve(abi.encode(a, b)), (uint256));
     }
 }
