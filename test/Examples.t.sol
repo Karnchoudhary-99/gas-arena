@@ -508,4 +508,22 @@ contract ExamplesTest is Test {
     function _gcd(GcdNaive solution, uint256 a, uint256 b) internal view returns (uint256) {
         return abi.decode(solution.solve(abi.encode(a, b)), (uint256));
     }
+
+    /// @notice The gcd vectors scored in the arena itself, in
+    ///   their own frame like the triangular vectors above.
+    function test_gcdVectorsScoreAndGolfWins() public {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.gcdVectors();
+        uint256 id = arena.createChallenge(
+            ExampleChallenges.GCD_TITLE, inputs, expected, ExampleChallenges.GCD_GAS_CAP, block.timestamp + 1 days
+        );
+        vm.prank(makeAddr("alice"));
+        uint256 naiveScore = arena.submit(id, address(gcdNaive));
+        vm.prank(makeAddr("bob"));
+        uint256 golfScore = arena.submit(id, address(gcdOptimized));
+        assertLt(golfScore, naiveScore);
+        // Algorithmic gap, not a constant factor: the (1000, 999)
+        // vector alone costs the subtraction form a thousand
+        // steps, while the remainder form pays per bit.
+        assertLt(golfScore * 5, naiveScore);
+    }
 }
