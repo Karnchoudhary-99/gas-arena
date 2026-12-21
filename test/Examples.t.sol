@@ -337,4 +337,22 @@ contract ExamplesTest is Test {
     function _power(PowerNaive solution, uint256 base, uint256 exponent) internal view returns (uint256) {
         return abi.decode(solution.solve(abi.encode(base, exponent)), (uint256));
     }
+
+    /// @notice The power vectors scored in the arena itself, in
+    ///   their own frame like the square root vectors above.
+    function test_powerVectorsScoreAndGolfWins() public {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.powerVectors();
+        uint256 id = arena.createChallenge(
+            ExampleChallenges.POWER_TITLE, inputs, expected, ExampleChallenges.POWER_GAS_CAP, block.timestamp + 1 days
+        );
+        vm.prank(makeAddr("alice"));
+        uint256 naiveScore = arena.submit(id, address(powerNaive));
+        vm.prank(makeAddr("bob"));
+        uint256 golfScore = arena.submit(id, address(powerOptimized));
+        assertLt(golfScore, naiveScore);
+        // Algorithmic gap, not a constant factor: exponents up
+        // to 500 cost the loop one multiplication each, while
+        // squaring pays per bit of the exponent.
+        assertLt(golfScore * 3, naiveScore);
+    }
 }
