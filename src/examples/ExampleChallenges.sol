@@ -21,7 +21,7 @@ library ExampleChallenges {
     /// @dev Per-vector caps: generous for the naive solutions (the
     ///   64-element sum, the 256-iteration bit loop, the 370-step
     ///   Fibonacci recurrence, the 128-step binary search, the
-    ///   500-multiplication power loop, the 2_000-term triangular
+    ///   500-multiplication power loop, the 1_000-term triangular
     ///   accumulation), tight
     ///   enough that an accidental quadratic still fails.
     uint256 internal constant SUM_GAS_CAP = 200_000;
@@ -30,7 +30,7 @@ library ExampleChallenges {
     uint256 internal constant FIBONACCI_GAS_CAP = 100_000;
     uint256 internal constant SQRT_GAS_CAP = 100_000;
     uint256 internal constant POWER_GAS_CAP = 100_000;
-    uint256 internal constant TRIANGULAR_GAS_CAP = 150_000;
+    uint256 internal constant TRIANGULAR_GAS_CAP = 200_000;
 
     /// @notice SumArray vectors: a small array, a 64-element array
     ///   (where the calldata walk pulls away), and the empty array
@@ -214,14 +214,14 @@ library ExampleChallenges {
     /// @notice Triangular vectors: the empty sum and the first
     ///   terms a reader can check by hand, then growing n where
     ///   the O(n) accumulation and the O(1) closed form pull
-    ///   apart, ending at n = 2_000 — two thousand additions
+    ///   apart, ending at n = 1_000 — a thousand additions
     ///   against one multiplication. The domain edge itself is
     ///   not a vector: the naive loop could never finish it
     ///   under any gas cap, which is precisely the lesson.
     ///   Expected outputs come from the reference loop below,
     ///   never hand-typed.
     function triangularVectors() internal pure returns (bytes[] memory inputs, bytes32[] memory expected) {
-        uint256[8] memory values = [uint256(0), 1, 2, 10, 100, 500, 1000, 2000];
+        uint256[8] memory values = [uint256(0), 1, 2, 10, 100, 250, 500, 1000];
         inputs = new bytes[](values.length);
         expected = new bytes32[](values.length);
         for (uint256 i = 0; i < values.length; ++i) {

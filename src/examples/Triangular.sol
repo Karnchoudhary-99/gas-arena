@@ -19,7 +19,7 @@ import {ISolution} from "../ISolution.sol";
 
 /// @notice The straightforward implementation: add every term.
 ///   Correct and easy to trust, but the cost is n itself — the
-///   n = 2_000 vector pays for two thousand additions, and a
+///   n = 1_000 vector pays for a thousand additions, and a
 ///   hostile n near the domain edge would need more iterations
 ///   than any gas cap allows. The loop knows nothing about the
 ///   structure of the sum.
