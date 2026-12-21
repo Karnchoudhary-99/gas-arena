@@ -17,12 +17,13 @@ library ExampleChallenges {
     string internal constant SQRT_TITLE = "Square root, exactly";
     string internal constant POWER_TITLE = "Power, by squaring";
     string internal constant TRIANGULAR_TITLE = "Triangular, closed form";
+    string internal constant GCD_TITLE = "GCD, by remainder";
 
     /// @dev Per-vector caps: generous for the naive solutions (the
     ///   64-element sum, the 256-iteration bit loop, the 370-step
     ///   Fibonacci recurrence, the 128-step binary search, the
     ///   500-multiplication power loop, the 1_000-term triangular
-    ///   accumulation), tight
+    ///   accumulation, the 1_000-subtraction gcd), tight
     ///   enough that an accidental quadratic still fails.
     uint256 internal constant SUM_GAS_CAP = 200_000;
     uint256 internal constant POPCOUNT_GAS_CAP = 100_000;
@@ -31,6 +32,7 @@ library ExampleChallenges {
     uint256 internal constant SQRT_GAS_CAP = 100_000;
     uint256 internal constant POWER_GAS_CAP = 100_000;
     uint256 internal constant TRIANGULAR_GAS_CAP = 200_000;
+    uint256 internal constant GCD_GAS_CAP = 200_000;
 
     /// @notice SumArray vectors: a small array, a 64-element array
     ///   (where the calldata walk pulls away), and the empty array
@@ -237,6 +239,37 @@ library ExampleChallenges {
     function referenceTriangular(uint256 n) internal pure returns (uint256 result) {
         for (uint256 i = 1; i <= n; ++i) {
             result += i;
+        }
+    }
+
+    /// @notice GCD vectors: the zero conventions a reader can
+    ///   check by hand, textbook pairs, a pair where one number
+    ///   divides the other, and (1000, 999) — consecutive numbers
+    ///   are the subtraction form's worst shape, a thousand steps
+    ///   against the remainder form's three. Expected outputs
+    ///   come from the reference search below, never hand-typed.
+    function gcdVectors() internal pure returns (bytes[] memory inputs, bytes32[] memory expected) {
+        uint256[8] memory lefts = [uint256(0), 0, 7, 48, 1071, 270, 9999, 1000];
+        uint256[8] memory rights = [uint256(0), 7, 0, 36, 462, 192, 3333, 999];
+        inputs = new bytes[](lefts.length);
+        expected = new bytes32[](lefts.length);
+        for (uint256 i = 0; i < lefts.length; ++i) {
+            inputs[i] = abi.encode(lefts[i], rights[i]);
+            expected[i] = _hash(referenceGcd(lefts[i], rights[i]));
+        }
+    }
+
+    /// @notice Deliberately boring divisor search used to derive
+    ///   expected outputs; correctness by inspection beats clever.
+    ///   Independent of both Euclid forms on purpose, so a shared
+    ///   bug cannot make a wrong answer look expected. Only ever
+    ///   run on the small vector values above.
+    function referenceGcd(uint256 a, uint256 b) internal pure returns (uint256 result) {
+        if (a == 0) return b;
+        if (b == 0) return a;
+        uint256 limit = a < b ? a : b;
+        for (uint256 d = 1; d <= limit; ++d) {
+            if (a % d == 0 && b % d == 0) result = d;
         }
     }
 
