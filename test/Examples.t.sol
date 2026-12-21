@@ -157,6 +157,26 @@ contract ExamplesTest is Test {
         assertEq(_fib(fibOptimized, n), _fib(fibNaive, n));
     }
 
+    /// @notice The domain boundary: fib(370) is the largest value
+    ///   that fits, so both solutions return it exactly and both
+    ///   revert one step past it instead of wrapping. A hostile
+    ///   huge n also reverts fast — the naive loop overflows at
+    ///   fib(371) long before it could run away.
+    function test_fibonacciDomainBoundary() public {
+        uint256 fib370 = 94611056096305838013295371573764256526437182762229865607320618320601813254535;
+        assertEq(_fib(fibOptimized, 370), fib370);
+        assertEq(_fib(fibNaive, 370), fib370);
+
+        vm.expectRevert(abi.encodeWithSelector(FibonacciOptimized.FibonacciOverflow.selector, 371));
+        fibOptimized.solve(abi.encode(uint256(371)));
+        vm.expectRevert();
+        fibNaive.solve(abi.encode(uint256(371)));
+        vm.expectRevert(abi.encodeWithSelector(FibonacciOptimized.FibonacciOverflow.selector, type(uint256).max));
+        fibOptimized.solve(abi.encode(type(uint256).max));
+        vm.expectRevert();
+        fibNaive.solve(abi.encode(type(uint256).max));
+    }
+
     function _fib(FibonacciOptimized solution, uint256 n) internal view returns (uint256) {
         return abi.decode(solution.solve(abi.encode(n)), (uint256));
     }
