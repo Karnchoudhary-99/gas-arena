@@ -8,6 +8,7 @@ import {PopCountNaive, PopCountOptimized} from "../src/examples/PopCount.sol";
 import {SumArrayNaive, SumArrayOptimized} from "../src/examples/SumArray.sol";
 import {SortEightNaive, SortEightOptimized} from "../src/examples/SortEight.sol";
 import {FibonacciNaive, FibonacciOptimized} from "../src/examples/Fibonacci.sol";
+import {SqrtNaive, SqrtOptimized} from "../src/examples/Sqrt.sol";
 
 contract ExamplesTest is Test {
     Arena internal arena;
@@ -19,6 +20,8 @@ contract ExamplesTest is Test {
     SortEightOptimized internal sortOptimized;
     FibonacciNaive internal fibNaive;
     FibonacciOptimized internal fibOptimized;
+    SqrtNaive internal sqrtNaive;
+    SqrtOptimized internal sqrtOptimized;
 
     function setUp() public {
         arena = new Arena();
@@ -30,6 +33,8 @@ contract ExamplesTest is Test {
         sortOptimized = new SortEightOptimized();
         fibNaive = new FibonacciNaive();
         fibOptimized = new FibonacciOptimized();
+        sqrtNaive = new SqrtNaive();
+        sqrtOptimized = new SqrtOptimized();
     }
 
     function test_popCountKnownValues() public view {
@@ -200,5 +205,55 @@ contract ExamplesTest is Test {
 
     function _fib(FibonacciNaive solution, uint256 n) internal view returns (uint256) {
         return abi.decode(solution.solve(abi.encode(n)), (uint256));
+    }
+
+    function test_sqrtKnownValues() public view {
+        assertEq(_sqrt(sqrtOptimized, 0), 0);
+        assertEq(_sqrt(sqrtOptimized, 1), 1);
+        // One below a perfect square is where the floor bites.
+        assertEq(_sqrt(sqrtOptimized, 3), 1);
+        assertEq(_sqrt(sqrtOptimized, 15), 3);
+        assertEq(_sqrt(sqrtOptimized, 16), 4);
+        assertEq(_sqrt(sqrtOptimized, 1e18), 1e9);
+        assertEq(_sqrt(sqrtNaive, 1e18), 1e9);
+    }
+
+    /// @notice Newton's method is only trustworthy because this
+    ///   fuzz proves it against the binary search over the whole
+    ///   uint256 range, and independently checks the defining
+    ///   property r^2 <= x < (r+1)^2 in division form — the form
+    ///   that cannot overflow at the top of the range, where
+    ///   (r+1)^2 itself would wrap.
+    function testFuzz_sqrtOptimizedMatchesNaiveAndProperty(uint256 x) public view {
+        uint256 r = _sqrt(sqrtOptimized, x);
+        assertEq(r, _sqrt(sqrtNaive, x));
+        if (x == 0) {
+            assertEq(r, 0);
+        } else {
+            assertLe(r, x / r, "r^2 must not exceed x");
+            assertLt(x / (r + 1), r + 1, "x must stay below (r+1)^2");
+        }
+    }
+
+    /// @notice The top of the range: sqrt(2^256 - 1) is exactly
+    ///   2^128 - 1, and the perfect square just below it,
+    ///   (2^128 - 1)^2, must not round up. Both solutions return
+    ///   these exactly — there is no domain boundary to revert at,
+    ///   unlike Fibonacci.
+    function test_sqrtTopOfRange() public view {
+        uint256 maxRoot = (1 << 128) - 1;
+        assertEq(_sqrt(sqrtOptimized, type(uint256).max), maxRoot);
+        assertEq(_sqrt(sqrtNaive, type(uint256).max), maxRoot);
+        assertEq(_sqrt(sqrtOptimized, maxRoot * maxRoot), maxRoot);
+        assertEq(_sqrt(sqrtOptimized, maxRoot * maxRoot - 1), maxRoot - 1);
+        assertEq(_sqrt(sqrtNaive, maxRoot * maxRoot - 1), maxRoot - 1);
+    }
+
+    function _sqrt(SqrtOptimized solution, uint256 x) internal view returns (uint256) {
+        return abi.decode(solution.solve(abi.encode(x)), (uint256));
+    }
+
+    function _sqrt(SqrtNaive solution, uint256 x) internal view returns (uint256) {
+        return abi.decode(solution.solve(abi.encode(x)), (uint256));
     }
 }
