@@ -15,16 +15,19 @@ library ExampleChallenges {
     string internal constant SORT_TITLE = "Sort eight numbers";
     string internal constant FIBONACCI_TITLE = "Fibonacci, fast";
     string internal constant SQRT_TITLE = "Square root, exactly";
+    string internal constant POWER_TITLE = "Power, by squaring";
 
     /// @dev Per-vector caps: generous for the naive solutions (the
     ///   64-element sum, the 256-iteration bit loop, the 370-step
-    ///   Fibonacci recurrence, the 128-step binary search), tight
+    ///   Fibonacci recurrence, the 128-step binary search, the
+    ///   500-multiplication power loop), tight
     ///   enough that an accidental quadratic still fails.
     uint256 internal constant SUM_GAS_CAP = 200_000;
     uint256 internal constant POPCOUNT_GAS_CAP = 100_000;
     uint256 internal constant SORT_GAS_CAP = 50_000;
     uint256 internal constant FIBONACCI_GAS_CAP = 100_000;
     uint256 internal constant SQRT_GAS_CAP = 100_000;
+    uint256 internal constant POWER_GAS_CAP = 50_000;
 
     /// @notice SumArray vectors: a small array, a 64-element array
     ///   (where the calldata walk pulls away), and the empty array
@@ -170,6 +173,38 @@ library ExampleChallenges {
         for (uint256 i = 0; i < values.length; ++i) {
             inputs[i] = abi.encode(values[i]);
             expected[i] = _hash(roots[i]);
+        }
+    }
+
+    /// @notice Power vectors: the empty-product edge cases a
+    ///   reader can check by hand (0 ** 0 = 1 by convention,
+    ///   0 ** 5 = 0), small powers, then exponents where the
+    ///   O(exponent) loop and O(log exponent) squaring pull
+    ///   apart, ending at the domain edges 2 ** 255 and 10 ** 77
+    ///   — the largest powers of two and ten that fit — plus
+    ///   1 ** 500, where the naive loop pays full price for
+    ///   multiplying by one. Expected outputs come from the
+    ///   reference loop below, never hand-typed.
+    function powerVectors() internal pure returns (bytes[] memory inputs, bytes32[] memory expected) {
+        uint256[9] memory bases = [uint256(0), 0, 2, 3, 10, 2, 2, 10, 1];
+        uint256[9] memory exponents = [uint256(0), 5, 10, 20, 30, 128, 255, 77, 500];
+        inputs = new bytes[](bases.length);
+        expected = new bytes32[](bases.length);
+        for (uint256 i = 0; i < bases.length; ++i) {
+            inputs[i] = abi.encode(bases[i], exponents[i]);
+            expected[i] = _hash(referencePower(bases[i], exponents[i]));
+        }
+    }
+
+    /// @notice Deliberately boring repeated multiplication used
+    ///   to derive expected outputs; correctness by inspection
+    ///   beats clever. Independent of both bundled solutions on
+    ///   purpose, so a shared bug cannot make a wrong answer
+    ///   look expected.
+    function referencePower(uint256 base, uint256 exponent) internal pure returns (uint256 result) {
+        result = 1;
+        for (uint256 i = 0; i < exponent; ++i) {
+            result *= base;
         }
     }
 
