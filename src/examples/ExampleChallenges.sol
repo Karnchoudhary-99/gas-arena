@@ -27,7 +27,7 @@ library ExampleChallenges {
     uint256 internal constant SORT_GAS_CAP = 50_000;
     uint256 internal constant FIBONACCI_GAS_CAP = 100_000;
     uint256 internal constant SQRT_GAS_CAP = 100_000;
-    uint256 internal constant POWER_GAS_CAP = 50_000;
+    uint256 internal constant POWER_GAS_CAP = 100_000;
 
     /// @notice SumArray vectors: a small array, a 64-element array
     ///   (where the calldata walk pulls away), and the empty array
