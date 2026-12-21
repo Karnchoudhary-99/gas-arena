@@ -44,8 +44,9 @@ by construction (see [scoring.md](scoring.md)).
 | Fibonacci, fast (8 vectors) | 105,697 | 15,644 | 85% |
 | Square root, exactly (10 vectors) | 492,560 | 23,198 | 95% |
 | Power, by squaring (9 vectors) | 152,051 | 20,510 | 86% |
+| Triangular, closed form (8 vectors) | 347,274 | 10,558 | 96% |
 
-The six golfing lessons differ on purpose: SumArray is about
+The seven golfing lessons differ on purpose: SumArray is about
 avoiding the memory copy (walk calldata directly), PopCount is
 about replacing a loop with parallel bit tricks (SWAR), SortEight
 is about fixed size enabling a branch-free sorting network (19
@@ -56,7 +57,11 @@ root is about convergence rate: Newton's method seeded from the
 bit length settles in a handful of steps where binary search
 always pays all 128, and Power is about reuse: each squaring
 doubles the exponent already covered, so the cost tracks the
-exponent's bit length instead of the exponent. See [examples.md](examples.md) for the full
+exponent's bit length instead of the exponent, and Triangular
+is about the closed form: pairing terms turns an O(n)
+accumulation into one multiplication, the widest ratio of the
+seven because the loop's cost is the input itself. See
+[examples.md](examples.md) for the full
 catalog.
 
 ## Reproduce
