@@ -1,6 +1,6 @@
 # Bundled example challenges
 
-Seven challenges ship with the arena and are seeded into Season 1
+Eight challenges ship with the arena and are seeded into Season 1
 by the deploy script (free entry, no prize pool). Each pairs a
 straightforward solution with a golfed one, and each teaches a
 different lesson — the scores below are the summed measured gas
@@ -20,6 +20,7 @@ forge script script/ExamplesDemo.s.sol
 | Square root, exactly | 10 | 492,560 | 23,198 | 95% | Convergence rate: Newton vs binary search |
 | Power, by squaring | 9 | 152,051 | 20,510 | 86% | Reuse: squaring doubles the exponent covered |
 | Triangular, closed form | 8 | 347,274 | 10,558 | 96% | Closed form: pairing terms removes the loop |
+| GCD, by remainder | 8 | 152,152 | 9,738 | 93% | One modulo replaces a run of subtractions |
 
 The canonical vectors live in `src/examples/ExampleChallenges.sol`
 and are shared by the deploy script, the demo and the tests, so
@@ -101,7 +102,7 @@ fuzzes it against the binary search over the whole uint256 range
 and checks the defining property r² ≤ x < (r+1)² in division
 form — the form that cannot overflow where (r+1)² itself would
 wrap. At 492,560 vs 23,198 gas it is the largest naive total of
-the seven, and the lesson is convergence rate: an algorithm that
+the eight, and the lesson is convergence rate: an algorithm that
 learns from the input's size beats one that searches blind.
 
 ## Power, by squaring
@@ -155,4 +156,35 @@ when the answer itself does not fit. The test suite fuzzes the
 closed form against the loop where the loop can reach, and
 against the defining recurrence T(n) − T(n − 1) = n over the
 full domain where it cannot. At 347,274 vs 10,558 gas (96%
-saved) it is the widest ratio of the seven.
+saved) it is the widest ratio of the eight.
+
+## GCD, by remainder
+
+Input `abi.encode(uint256 a, uint256 b)`, output
+`abi.encode(gcd(a, b))`. Zero follows the usual convention:
+gcd(a, 0) = a, gcd(0, b) = b, and gcd(0, 0) = 0 — every number
+divides 0, so no greatest common divisor exists there and 0 is
+the value that keeps gcd(a, 0) = a true at a = 0. Vectors run
+from those conventions through textbook pairs — (48, 36),
+(1071, 462), (270, 192) — and a pair where one number divides
+the other, (9999, 3333), to (1000, 999).
+
+Both solutions are Euclid's algorithm; they differ in how a step
+is taken. The naive one subtracts the smaller number from the
+larger until they meet, which is correct — gcd(a, b) is
+gcd(b, a − b) — but pays once per unit of quotient, and
+consecutive numbers are its worst shape: (1000, 999) needs a
+thousand subtractions, each shrinking the problem by almost
+nothing. The golfed one takes the remainder, gcd(a, b) =
+gcd(b, a mod b), so a single modulo does a whole run of
+subtractions at once and the step count tracks the number of
+bits in the inputs — three steps for (1000, 999), and at most a
+few hundred even for full 256-bit words, where consecutive
+Fibonacci numbers are the worst case. The test suite fuzzes the
+remainder form against the subtraction loop and an independent
+divisor search where those can reach, and against the defining
+properties — the result divides both inputs, order does not
+matter, scaling both inputs scales the answer — over the full
+domain where they cannot. At 152,152 vs 9,738 gas (93% saved)
+the lesson is that the same algorithm, with a stronger step,
+is a different cost class.
