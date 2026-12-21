@@ -584,4 +584,26 @@ contract ExamplesTest is Test {
     function _reverse(ReverseBitsNaive solution, uint256 x) internal view returns (uint256) {
         return abi.decode(solution.solve(abi.encode(x)), (uint256));
     }
+
+    /// @notice The reverse-bits vectors scored in the arena
+    ///   itself, in their own frame like the gcd vectors above.
+    function test_reverseBitsVectorsScoreAndGolfWins() public {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.reverseBitsVectors();
+        uint256 id = arena.createChallenge(
+            ExampleChallenges.REVERSE_BITS_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.REVERSE_BITS_GAS_CAP,
+            block.timestamp + 1 days
+        );
+        vm.prank(makeAddr("alice"));
+        uint256 naiveScore = arena.submit(id, address(reverseNaive));
+        vm.prank(makeAddr("bob"));
+        uint256 golfScore = arena.submit(id, address(reverseOptimized));
+        assertLt(golfScore, naiveScore);
+        // Parallel gap, not a constant factor: the loop pays 256
+        // iterations per vector while the swaps pay eight stages
+        // however wide the word is.
+        assertLt(golfScore * 5, naiveScore);
+    }
 }
