@@ -43,8 +43,8 @@ state itself, so nobody has to trust a scoreboard server.
 - [x] Deploy + demo scripts: `script/Deploy.s.sol` deploys the
       arena and seeds Season 1 with the example challenges
       (SumArray, PopCount — naive bit loop vs SWAR, 95% saved —
-      and SortEight, bubble sort vs a 19-comparator sorting
-      network, 79% saved);
+      SortEight, bubble sort vs a 19-comparator sorting network,
+      79% saved, Fibonacci and Square root);
       anvil walkthrough and testnet steps in
       [docs/deploy.md](docs/deploy.md), demos simulated in CI
 - [x] Challenge cancellation: creator may cancel before anyone
@@ -114,8 +114,15 @@ state itself, so nobody has to trust a scoreboard server.
 - [x] Fourth example challenge (Fibonacci: O(n) recurrence loop
       vs O(log n) fast doubling, 85% saved over vectors up to the
       fib(370) domain boundary — the largest value that fits in a
-      uint256) seeded into Season 1; all four bundled challenges
+      uint256) seeded into Season 1; the bundled challenges
       catalogued in [docs/examples.md](docs/examples.md)
+- [x] Fifth example challenge (Square root: 128-step binary
+      search vs Newton's method seeded from the bit length, 95%
+      saved over ten vectors from 0 to 2^256 − 1, fuzz-proven
+      against the search and the r² ≤ x < (r+1)² property)
+      seeded into Season 1; deploy now returns an ids array and
+      seeds through a helper, after the fifth challenge overflowed
+      the compiler stack in both frames
 - [ ] Self-review checklist + public flip
 
 ## How scoring works
@@ -273,7 +280,7 @@ forge test                  # unit + fuzz + invariant tests
 forge build                 # compile
 forge script script/Demo.s.sol   # naive vs optimized, prizes + season settled, proxy rejected
 forge script script/HiddenDemo.s.sol  # overfitter leads publicly, hidden round disqualifies it
-forge script script/ExamplesDemo.s.sol  # seeded challenges: 66%, 95%, 79% and 85% saved
+forge script script/ExamplesDemo.s.sol  # seeded challenges: 66%, 95%, 79%, 85% and 95% saved
 forge script script/CancelDemo.s.sol    # cancel before entries: refunds pulled, entry fence
 forge script script/PracticeDemo.s.sol  # dry-run, breakdown, preview, then submit exact
 forge script script/DiscoveryDemo.s.sol  # feeds, indexes and profiles from state alone
