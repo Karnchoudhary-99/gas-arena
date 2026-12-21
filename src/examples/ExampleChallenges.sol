@@ -18,12 +18,14 @@ library ExampleChallenges {
     string internal constant POWER_TITLE = "Power, by squaring";
     string internal constant TRIANGULAR_TITLE = "Triangular, closed form";
     string internal constant GCD_TITLE = "GCD, by remainder";
+    string internal constant REVERSE_BITS_TITLE = "Reverse the bits";
 
     /// @dev Per-vector caps: generous for the naive solutions (the
     ///   64-element sum, the 256-iteration bit loop, the 370-step
     ///   Fibonacci recurrence, the 128-step binary search, the
     ///   500-multiplication power loop, the 1_000-term triangular
-    ///   accumulation, the 1_000-subtraction gcd), tight
+    ///   accumulation, the 1_000-subtraction gcd, the 256-step
+    ///   bit-reversal loop), tight
     ///   enough that an accidental quadratic still fails.
     uint256 internal constant SUM_GAS_CAP = 200_000;
     uint256 internal constant POPCOUNT_GAS_CAP = 100_000;
@@ -33,6 +35,7 @@ library ExampleChallenges {
     uint256 internal constant POWER_GAS_CAP = 100_000;
     uint256 internal constant TRIANGULAR_GAS_CAP = 200_000;
     uint256 internal constant GCD_GAS_CAP = 200_000;
+    uint256 internal constant REVERSE_BITS_GAS_CAP = 100_000;
 
     /// @notice SumArray vectors: a small array, a 64-element array
     ///   (where the calldata walk pulls away), and the empty array
@@ -270,6 +273,45 @@ library ExampleChallenges {
         uint256 limit = a < b ? a : b;
         for (uint256 d = 1; d <= limit; ++d) {
             if (a % d == 0 && b % d == 0) result = d;
+        }
+    }
+
+    /// @notice Reverse-bits vectors: the fixed points a reader can
+    ///   check by hand (0 and the full word mirror to themselves),
+    ///   single bits at each end (1 mirrors to the top bit and
+    ///   back), the alternating patterns (0xaa.. mirrors to
+    ///   0x55..), and an irregular word whose mirror comes from
+    ///   the reference placement below, never hand-typed.
+    function reverseBitsVectors() internal pure returns (bytes[] memory inputs, bytes32[] memory expected) {
+        uint256[8] memory values = [
+            uint256(0),
+            uint256(1),
+            uint256(2),
+            type(uint256).max,
+            uint256(1) << 255,
+            0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,
+            0x5555555555555555555555555555555555555555555555555555555555555555,
+            0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+        ];
+        inputs = new bytes[](values.length);
+        expected = new bytes32[](values.length);
+        for (uint256 i = 0; i < values.length; ++i) {
+            inputs[i] = abi.encode(values[i]);
+            expected[i] = _hash(referenceReverseBits(values[i]));
+        }
+    }
+
+    /// @notice Deliberately boring bit placement used to derive
+    ///   expected outputs; correctness by inspection beats clever.
+    ///   Independent of both bundled solutions on purpose — it
+    ///   places each set bit at its mirrored index directly, where
+    ///   the naive solution shifts and the golfed one swaps — so a
+    ///   shared bug cannot make a wrong answer look expected.
+    function referenceReverseBits(uint256 x) internal pure returns (uint256 result) {
+        for (uint256 i = 0; i < 256; ++i) {
+            if ((x >> i) & 1 == 1) {
+                result |= uint256(1) << (255 - i);
+            }
         }
     }
 

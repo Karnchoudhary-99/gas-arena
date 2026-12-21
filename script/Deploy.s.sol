@@ -52,6 +52,7 @@ contract Deploy is Script {
             console.log("Power challenge id", ids[6]);
             console.log("Triangular challenge id", ids[7]);
             console.log("GCD challenge id", ids[8]);
+            console.log("ReverseBits challenge id", ids[9]);
         } else {
             console.log("seeded examples: none (SEED_EXAMPLES=false)");
         }
@@ -60,8 +61,9 @@ contract Deploy is Script {
     /// @notice The deployment itself, without broadcast handling, so
     ///   tests can exercise exactly what run() sends on-chain.
     ///   `ids` is [season, SumArray, PopCount, SortEight, Fibonacci,
-    ///   Square root, Power, Triangular, GCD]; unseeded entries come
-    ///   back as type(uint256).max. An array rather than nine
+    ///   Square root, Power, Triangular, GCD, ReverseBits];
+    ///   unseeded entries come back as type(uint256).max. An array
+    ///   rather than ten
     ///   named returns:
     ///   the tuple overflowed the compiler stack once a fifth
     ///   challenge joined the seed set.
@@ -73,7 +75,7 @@ contract Deploy is Script {
             revert InvalidWindow(challengeDays, seasonDays);
         }
         arena = new Arena();
-        ids = new uint256[](9);
+        ids = new uint256[](10);
         for (uint256 i = 0; i < ids.length; ++i) {
             ids[i] = NONE;
         }
@@ -178,6 +180,18 @@ contract Deploy is Script {
             "arithmetic",
             "algorithms"
         );
+        (inputs, expected) = ExampleChallenges.reverseBitsVectors();
+        ids[9] = _seed(
+            arena,
+            ids[0],
+            deadline,
+            ExampleChallenges.REVERSE_BITS_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.REVERSE_BITS_GAS_CAP,
+            "bit-tricks",
+            "algorithms"
+        );
     }
 
     /// @dev Create one seeded challenge, attach it to the season
@@ -204,7 +218,7 @@ contract Deploy is Script {
     ///   deployment demonstrates topic discovery (the "arrays"
     ///   feed holds SumArray and SortEight, "arithmetic" holds
     ///   PopCount, Fibonacci, Square root, Power, Triangular
-    ///   and GCD)
+    ///   and GCD, "bit-tricks" holds PopCount and ReverseBits)
     ///   from block
     ///   one.
     function _tags2(string memory a, string memory b) internal pure returns (string[] memory tags) {
