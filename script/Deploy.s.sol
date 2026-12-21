@@ -49,6 +49,7 @@ contract Deploy is Script {
             console.log("SortEight challenge id", ids[3]);
             console.log("Fibonacci challenge id", ids[4]);
             console.log("Square root challenge id", ids[5]);
+            console.log("Power challenge id", ids[6]);
         } else {
             console.log("seeded examples: none (SEED_EXAMPLES=false)");
         }
@@ -57,8 +58,8 @@ contract Deploy is Script {
     /// @notice The deployment itself, without broadcast handling, so
     ///   tests can exercise exactly what run() sends on-chain.
     ///   `ids` is [season, SumArray, PopCount, SortEight, Fibonacci,
-    ///   Square root]; unseeded entries come back as
-    ///   type(uint256).max. An array rather than six named returns:
+    ///   Square root, Power]; unseeded entries come back as
+    ///   type(uint256).max. An array rather than seven named returns:
     ///   the tuple overflowed the compiler stack once a fifth
     ///   challenge joined the seed set.
     function deploy(bool seed, uint256 challengeDays, uint256 seasonDays)
@@ -69,7 +70,7 @@ contract Deploy is Script {
             revert InvalidWindow(challengeDays, seasonDays);
         }
         arena = new Arena();
-        ids = new uint256[](6);
+        ids = new uint256[](7);
         for (uint256 i = 0; i < ids.length; ++i) {
             ids[i] = NONE;
         }
@@ -138,11 +139,23 @@ contract Deploy is Script {
             "arithmetic",
             "algorithms"
         );
+        (inputs, expected) = ExampleChallenges.powerVectors();
+        ids[6] = _seed(
+            arena,
+            ids[0],
+            deadline,
+            ExampleChallenges.POWER_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.POWER_GAS_CAP,
+            "arithmetic",
+            "algorithms"
+        );
     }
 
     /// @dev Create one seeded challenge, attach it to the season
     ///   and tag it. A helper rather than inline blocks: holding
-    ///   five challenges' vectors in deploy()'s frame overflowed
+    ///   every challenge's vectors in deploy()'s frame overflowed
     ///   the compiler stack.
     function _seed(
         Arena arena,
@@ -163,7 +176,8 @@ contract Deploy is Script {
     /// @dev Two-tag list for the seeded examples, so a fresh
     ///   deployment demonstrates topic discovery (the "arrays"
     ///   feed holds SumArray and SortEight, "arithmetic" holds
-    ///   PopCount, Fibonacci and Square root) from block one.
+    ///   PopCount, Fibonacci, Square root and Power) from block
+    ///   one.
     function _tags2(string memory a, string memory b) internal pure returns (string[] memory tags) {
         tags = new string[](2);
         tags[0] = a;

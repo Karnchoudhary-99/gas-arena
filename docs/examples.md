@@ -1,6 +1,6 @@
 # Bundled example challenges
 
-Five challenges ship with the arena and are seeded into Season 1
+Six challenges ship with the arena and are seeded into Season 1
 by the deploy script (free entry, no prize pool). Each pairs a
 straightforward solution with a golfed one, and each teaches a
 different lesson — the scores below are the summed measured gas
@@ -18,6 +18,7 @@ forge script script/ExamplesDemo.s.sol
 | Sort eight numbers | 6 | 119,040 | 24,148 | 79% | Fixed size enables a sorting network |
 | Fibonacci, fast | 8 | 105,697 | 15,644 | 85% | A better algorithm beats micro-golf |
 | Square root, exactly | 10 | 492,560 | 23,198 | 95% | Convergence rate: Newton vs binary search |
+| Power, by squaring | 9 | 152,051 | 20,510 | 86% | Reuse: squaring doubles the exponent covered |
 
 The canonical vectors live in `src/examples/ExampleChallenges.sol`
 and are shared by the deploy script, the demo and the tests, so
@@ -99,5 +100,30 @@ fuzzes it against the binary search over the whole uint256 range
 and checks the defining property r² ≤ x < (r+1)² in division
 form — the form that cannot overflow where (r+1)² itself would
 wrap. At 492,560 vs 23,198 gas it is the largest naive total of
-the five, and the lesson is convergence rate: an algorithm that
+the six, and the lesson is convergence rate: an algorithm that
 learns from the input's size beats one that searches blind.
+
+## Power, by squaring
+
+Input `abi.encode(uint256 base, uint256 exponent)`, output
+`abi.encode(base ** exponent)`. The empty product defines the
+edge cases: anything to the power 0 is 1, including 0 ** 0 by
+the stated convention, and 0 to any positive power is 0.
+Vectors run from those edge cases through small powers to the
+domain edges 2 ** 255 and 10 ** 77 — the largest powers of two
+and ten that fit in a uint256 — plus 1 ** 500, where the naive
+loop pays full price for multiplying by one. Results that do
+not fit revert in both solutions: checked arithmetic, never a
+wrapped answer.
+
+The naive solution multiplies by the base once per unit of
+exponent, O(exponent). The golfed one squares: scanning the
+exponent's bits, each squaring doubles the exponent already
+accounted for, so the cost is O(log exponent) — 2 ** 255 takes
+eight squarings and one fold against the loop's 255
+multiplications. The subtlety is overflow equivalence: the
+factor is squared only while higher exponent bits remain, so
+every intermediate is a partial product of the final answer and
+cannot overflow unless the answer itself does. A huge base to
+the power 1 returns the base without ever squaring it, and the
+test suite pins both domain edges and the step past each.

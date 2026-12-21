@@ -9,10 +9,11 @@ import {SumArrayNaive, SumArrayOptimized} from "../src/examples/SumArray.sol";
 import {SortEightNaive, SortEightOptimized} from "../src/examples/SortEight.sol";
 import {FibonacciNaive, FibonacciOptimized} from "../src/examples/Fibonacci.sol";
 import {SqrtNaive, SqrtOptimized} from "../src/examples/Sqrt.sol";
+import {PowerNaive, PowerOptimized} from "../src/examples/Power.sol";
 
 /// @notice The bundled challenges side by side, using the exact
 ///   vectors the deploy script seeds: naive vs golfed on SumArray,
-///   PopCount, SortEight, Fibonacci and Square root, with the
+///   PopCount, SortEight, Fibonacci, Square root and Power, with
 ///   percentage saved.
 ///   Simulation
 ///   only:
@@ -85,6 +86,19 @@ contract ExamplesDemo is Script {
             deadline,
             address(new SqrtNaive()),
             address(new SqrtOptimized())
+        );
+
+        (inputs, expected) = ExampleChallenges.powerVectors();
+        _show(
+            arena,
+            "Power          ",
+            ExampleChallenges.POWER_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.POWER_GAS_CAP,
+            deadline,
+            address(new PowerNaive()),
+            address(new PowerOptimized())
         );
     }
 
