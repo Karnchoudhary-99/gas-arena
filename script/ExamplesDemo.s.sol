@@ -12,11 +12,12 @@ import {SqrtNaive, SqrtOptimized} from "../src/examples/Sqrt.sol";
 import {PowerNaive, PowerOptimized} from "../src/examples/Power.sol";
 import {TriangularNaive, TriangularOptimized} from "../src/examples/Triangular.sol";
 import {GcdNaive, GcdOptimized} from "../src/examples/Gcd.sol";
+import {ReverseBitsNaive, ReverseBitsOptimized} from "../src/examples/ReverseBits.sol";
 
 /// @notice The bundled challenges side by side, using the exact
 ///   vectors the deploy script seeds: naive vs golfed on SumArray,
 ///   PopCount, SortEight, Fibonacci, Square root, Power,
-///   Triangular and GCD, with percentage saved.
+///   Triangular, GCD and ReverseBits, with percentage saved.
 ///   Simulation
 ///   only:
 ///     forge script script/ExamplesDemo.s.sol
@@ -127,6 +128,19 @@ contract ExamplesDemo is Script {
             deadline,
             address(new GcdNaive()),
             address(new GcdOptimized())
+        );
+
+        (inputs, expected) = ExampleChallenges.reverseBitsVectors();
+        _show(
+            arena,
+            "Reverse bits   ",
+            ExampleChallenges.REVERSE_BITS_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.REVERSE_BITS_GAS_CAP,
+            deadline,
+            address(new ReverseBitsNaive()),
+            address(new ReverseBitsOptimized())
         );
     }
 
