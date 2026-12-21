@@ -419,4 +419,26 @@ contract ExamplesTest is Test {
     function _triangular(TriangularNaive solution, uint256 n) internal view returns (uint256) {
         return abi.decode(solution.solve(abi.encode(n)), (uint256));
     }
+
+    /// @notice The triangular vectors scored in the arena itself,
+    ///   in their own frame like the power vectors above.
+    function test_triangularVectorsScoreAndGolfWins() public {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.triangularVectors();
+        uint256 id = arena.createChallenge(
+            ExampleChallenges.TRIANGULAR_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.TRIANGULAR_GAS_CAP,
+            block.timestamp + 1 days
+        );
+        vm.prank(makeAddr("alice"));
+        uint256 naiveScore = arena.submit(id, address(triangularNaive));
+        vm.prank(makeAddr("bob"));
+        uint256 golfScore = arena.submit(id, address(triangularOptimized));
+        assertLt(golfScore, naiveScore);
+        // Closed form, not a constant factor: vectors up to
+        // n = 1_000 cost the loop one addition per term, while
+        // the pairing pays one multiplication per vector.
+        assertLt(golfScore * 5, naiveScore);
+    }
 }
