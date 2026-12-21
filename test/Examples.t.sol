@@ -10,6 +10,7 @@ import {SortEightNaive, SortEightOptimized} from "../src/examples/SortEight.sol"
 import {FibonacciNaive, FibonacciOptimized} from "../src/examples/Fibonacci.sol";
 import {SqrtNaive, SqrtOptimized} from "../src/examples/Sqrt.sol";
 import {PowerNaive, PowerOptimized} from "../src/examples/Power.sol";
+import {TriangularNaive, TriangularOptimized} from "../src/examples/Triangular.sol";
 
 contract ExamplesTest is Test {
     Arena internal arena;
@@ -25,6 +26,8 @@ contract ExamplesTest is Test {
     SqrtOptimized internal sqrtOptimized;
     PowerNaive internal powerNaive;
     PowerOptimized internal powerOptimized;
+    TriangularNaive internal triangularNaive;
+    TriangularOptimized internal triangularOptimized;
 
     function setUp() public {
         arena = new Arena();
@@ -40,6 +43,8 @@ contract ExamplesTest is Test {
         sqrtOptimized = new SqrtOptimized();
         powerNaive = new PowerNaive();
         powerOptimized = new PowerOptimized();
+        triangularNaive = new TriangularNaive();
+        triangularOptimized = new TriangularOptimized();
     }
 
     function test_popCountKnownValues() public view {
@@ -354,5 +359,86 @@ contract ExamplesTest is Test {
         // to 500 cost the loop one multiplication each, while
         // squaring pays per bit of the exponent.
         assertLt(golfScore * 3, naiveScore);
+    }
+
+    function test_triangularKnownValues() public view {
+        // The empty sum, then values a reader can check by hand.
+        assertEq(_triangular(triangularOptimized, 0), 0);
+        assertEq(_triangular(triangularNaive, 0), 0);
+        assertEq(_triangular(triangularOptimized, 1), 1);
+        assertEq(_triangular(triangularOptimized, 10), 55);
+        assertEq(_triangular(triangularNaive, 100), 5_050);
+        assertEq(_triangular(triangularOptimized, 1000), 500_500);
+        assertEq(_triangular(triangularOptimized, 2000), 2_001_000);
+    }
+
+    /// @notice The closed form is only trustworthy because this
+    ///   fuzz proves it against the naive loop and the
+    ///   independent reference. The bound keeps the loop cheap;
+    ///   the property fuzz below covers the full domain.
+    function testFuzz_triangularOptimizedMatchesNaiveAndReference(uint256 n) public view {
+        n = bound(n, 0, 2000);
+        uint256 result = _triangular(triangularOptimized, n);
+        assertEq(result, _triangular(triangularNaive, n));
+        assertEq(result, ExampleChallenges.referenceTriangular(n));
+    }
+
+    /// @notice Over the whole domain the loop cannot reach, the
+    ///   defining recurrence still can: T(n) - T(n - 1) = n for
+    ///   every n whose answer fits. A wrong pairing or a
+    ///   division applied to the odd factor breaks this at once.
+    function testFuzz_triangularRecurrenceOverFullDomain(uint256 n) public view {
+        n = bound(n, 1, 481231938336009023090067544955250113853);
+        assertEq(_triangular(triangularOptimized, n) - _triangular(triangularOptimized, n - 1), n);
+    }
+
+    /// @notice The domain edge: the largest n whose triangular
+    ///   number fits in a uint256 returns exactly, and one step
+    ///   past it reverts. The edge is odd, so the expected value
+    ///   is written in the opposite factor order from the
+    ///   solution's branch. The naive loop is not exercised
+    ///   here — finishing it is precisely what the closed form
+    ///   makes unnecessary.
+    function test_triangularDomainBoundary() public {
+        uint256 maxN = 481231938336009023090067544955250113853;
+        assertEq(_triangular(triangularOptimized, maxN), maxN * ((maxN + 1) / 2));
+        // Even n just inside the edge, where dividing first is
+        // what keeps the product from overflowing early.
+        assertEq(_triangular(triangularOptimized, maxN - 1), ((maxN - 1) / 2) * maxN);
+
+        vm.expectRevert();
+        triangularOptimized.solve(abi.encode(maxN + 1));
+        vm.expectRevert();
+        triangularOptimized.solve(abi.encode(type(uint256).max));
+    }
+
+    function _triangular(TriangularOptimized solution, uint256 n) internal view returns (uint256) {
+        return abi.decode(solution.solve(abi.encode(n)), (uint256));
+    }
+
+    function _triangular(TriangularNaive solution, uint256 n) internal view returns (uint256) {
+        return abi.decode(solution.solve(abi.encode(n)), (uint256));
+    }
+
+    /// @notice The triangular vectors scored in the arena itself,
+    ///   in their own frame like the power vectors above.
+    function test_triangularVectorsScoreAndGolfWins() public {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.triangularVectors();
+        uint256 id = arena.createChallenge(
+            ExampleChallenges.TRIANGULAR_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.TRIANGULAR_GAS_CAP,
+            block.timestamp + 1 days
+        );
+        vm.prank(makeAddr("alice"));
+        uint256 naiveScore = arena.submit(id, address(triangularNaive));
+        vm.prank(makeAddr("bob"));
+        uint256 golfScore = arena.submit(id, address(triangularOptimized));
+        assertLt(golfScore, naiveScore);
+        // Closed form, not a constant factor: vectors up to
+        // n = 1_000 cost the loop one addition per term, while
+        // the pairing pays one multiplication per vector.
+        assertLt(golfScore * 5, naiveScore);
     }
 }

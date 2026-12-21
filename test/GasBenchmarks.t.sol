@@ -10,6 +10,7 @@ import {SortEightNaive, SortEightOptimized} from "../src/examples/SortEight.sol"
 import {FibonacciNaive, FibonacciOptimized} from "../src/examples/Fibonacci.sol";
 import {SqrtNaive, SqrtOptimized} from "../src/examples/Sqrt.sol";
 import {PowerNaive, PowerOptimized} from "../src/examples/Power.sol";
+import {TriangularNaive, TriangularOptimized} from "../src/examples/Triangular.sol";
 
 /// @notice Gas benchmarks for the arena's own operations. A gas
 ///   golfing platform should know what its own transactions cost:
@@ -152,7 +153,7 @@ contract GasBenchmarksTest is Test {
         assertLt(used, 300_000);
     }
 
-    /// @notice The six bundled examples, scored exactly as the
+    /// @notice The seven bundled examples, scored exactly as the
     ///   demo scores them. Ratios are asserted, not exact scores,
     ///   so a compiler bump that shifts every score a little does
     ///   not break the suite; the snapshot catches the drift.
@@ -183,7 +184,7 @@ contract GasBenchmarksTest is Test {
         uint256 sqrtGolf = _scoreSqrt(address(new SqrtOptimized()));
         console.log("Square root naive/golf", sqrtNaive, sqrtGolf);
         // 128 binary-search steps per vector against Newton's
-        // handful: the naive total is the largest of the six.
+        // handful: the naive total is the largest of the seven.
         assertLt(sqrtGolf * 10, sqrtNaive);
 
         uint256 powerNaive = _scorePower(address(new PowerNaive()));
@@ -192,6 +193,14 @@ contract GasBenchmarksTest is Test {
         // One multiplication per unit of exponent (up to 500)
         // against one squaring per bit of it.
         assertLt(powerGolf * 5, powerNaive);
+
+        uint256 triangularNaive = _scoreTriangular(address(new TriangularNaive()));
+        uint256 triangularGolf = _scoreTriangular(address(new TriangularOptimized()));
+        console.log("Triangular naive/golf", triangularNaive, triangularGolf);
+        // One addition per term (up to 1_000) against one
+        // multiplication per vector: the widest ratio of the
+        // seven, because the loop's cost is the input itself.
+        assertLt(triangularGolf * 20, triangularNaive);
     }
 
     function _scoreSum(address solution) internal returns (uint256) {
@@ -248,6 +257,19 @@ contract GasBenchmarksTest is Test {
         (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.powerVectors();
         uint256 id = arena.createChallenge(
             ExampleChallenges.POWER_TITLE, inputs, expected, ExampleChallenges.POWER_GAS_CAP, block.timestamp + 1 days
+        );
+        vm.prank(alice);
+        return arena.submit(id, solution);
+    }
+
+    function _scoreTriangular(address solution) internal returns (uint256) {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.triangularVectors();
+        uint256 id = arena.createChallenge(
+            ExampleChallenges.TRIANGULAR_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.TRIANGULAR_GAS_CAP,
+            block.timestamp + 1 days
         );
         vm.prank(alice);
         return arena.submit(id, solution);

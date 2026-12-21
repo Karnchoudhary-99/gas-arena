@@ -10,10 +10,12 @@ import {SortEightNaive, SortEightOptimized} from "../src/examples/SortEight.sol"
 import {FibonacciNaive, FibonacciOptimized} from "../src/examples/Fibonacci.sol";
 import {SqrtNaive, SqrtOptimized} from "../src/examples/Sqrt.sol";
 import {PowerNaive, PowerOptimized} from "../src/examples/Power.sol";
+import {TriangularNaive, TriangularOptimized} from "../src/examples/Triangular.sol";
 
 /// @notice The bundled challenges side by side, using the exact
 ///   vectors the deploy script seeds: naive vs golfed on SumArray,
-///   PopCount, SortEight, Fibonacci, Square root and Power, with
+///   PopCount, SortEight, Fibonacci, Square root, Power and
+///   Triangular, with
 ///   percentage saved.
 ///   Simulation
 ///   only:
@@ -99,6 +101,19 @@ contract ExamplesDemo is Script {
             deadline,
             address(new PowerNaive()),
             address(new PowerOptimized())
+        );
+
+        (inputs, expected) = ExampleChallenges.triangularVectors();
+        _show(
+            arena,
+            "Triangular     ",
+            ExampleChallenges.TRIANGULAR_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.TRIANGULAR_GAS_CAP,
+            deadline,
+            address(new TriangularNaive()),
+            address(new TriangularOptimized())
         );
     }
 

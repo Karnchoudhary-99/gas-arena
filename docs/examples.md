@@ -1,6 +1,6 @@
 # Bundled example challenges
 
-Six challenges ship with the arena and are seeded into Season 1
+Seven challenges ship with the arena and are seeded into Season 1
 by the deploy script (free entry, no prize pool). Each pairs a
 straightforward solution with a golfed one, and each teaches a
 different lesson — the scores below are the summed measured gas
@@ -19,6 +19,7 @@ forge script script/ExamplesDemo.s.sol
 | Fibonacci, fast | 8 | 105,697 | 15,644 | 85% | A better algorithm beats micro-golf |
 | Square root, exactly | 10 | 492,560 | 23,198 | 95% | Convergence rate: Newton vs binary search |
 | Power, by squaring | 9 | 152,051 | 20,510 | 86% | Reuse: squaring doubles the exponent covered |
+| Triangular, closed form | 8 | 347,274 | 10,558 | 96% | Closed form: pairing terms removes the loop |
 
 The canonical vectors live in `src/examples/ExampleChallenges.sol`
 and are shared by the deploy script, the demo and the tests, so
@@ -100,7 +101,7 @@ fuzzes it against the binary search over the whole uint256 range
 and checks the defining property r² ≤ x < (r+1)² in division
 form — the form that cannot overflow where (r+1)² itself would
 wrap. At 492,560 vs 23,198 gas it is the largest naive total of
-the six, and the lesson is convergence rate: an algorithm that
+the seven, and the lesson is convergence rate: an algorithm that
 learns from the input's size beats one that searches blind.
 
 ## Power, by squaring
@@ -127,3 +128,31 @@ every intermediate is a partial product of the final answer and
 cannot overflow unless the answer itself does. A huge base to
 the power 1 returns the base without ever squaring it, and the
 test suite pins both domain edges and the step past each.
+
+## Triangular, closed form
+
+Input `abi.encode(uint256 n)`, output
+`abi.encode(1 + 2 + ... + n)`, with the empty sum defining
+n = 0 as 0. Vectors run from the empty sum and the first terms
+through n = 100, 250, 500 to n = 1,000 — a thousand additions
+against one multiplication. The domain edge itself is not a
+vector: the answer fits while n stays at or below
+481231938336009023090067544955250113853 (about 1.41 · 2^128),
+but the naive loop could never finish that n under any gas cap,
+which is precisely the lesson.
+
+The naive solution adds every term, O(n) — its cost is the
+input itself. The golfed one pairs the first term with the
+last, the second with the second-last, and so on: n/2 pairs
+each summing to n + 1, so the total is n · (n + 1) / 2 in one
+multiplication, O(1) however large n is. The subtlety is
+ordering: the division is applied to whichever factor is even,
+before multiplying, because n · (n + 1) computed first overflows
+above about 2^128 even though the halved answer still fits up
+to about 1.41 · 2^128. Dividing first makes the single product
+exactly the answer, so checked arithmetic reverts precisely
+when the answer itself does not fit. The test suite fuzzes the
+closed form against the loop where the loop can reach, and
+against the defining recurrence T(n) − T(n − 1) = n over the
+full domain where it cannot. At 347,274 vs 10,558 gas (96%
+saved) it is the widest ratio of the seven.
