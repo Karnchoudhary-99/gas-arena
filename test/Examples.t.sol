@@ -256,4 +256,24 @@ contract ExamplesTest is Test {
     function _sqrt(SqrtNaive solution, uint256 x) internal view returns (uint256) {
         return abi.decode(solution.solve(abi.encode(x)), (uint256));
     }
+
+    /// @notice The square root vectors scored in the arena itself.
+    ///   Split from the combined example test above: holding a
+    ///   fifth challenge's ids and scores in that frame overflowed
+    ///   the compiler stack.
+    function test_sqrtVectorsScoreAndGolfWins() public {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.sqrtVectors();
+        uint256 id = arena.createChallenge(
+            ExampleChallenges.SQRT_TITLE, inputs, expected, ExampleChallenges.SQRT_GAS_CAP, block.timestamp + 1 days
+        );
+        vm.prank(makeAddr("alice"));
+        uint256 naiveScore = arena.submit(id, address(sqrtNaive));
+        vm.prank(makeAddr("bob"));
+        uint256 golfScore = arena.submit(id, address(sqrtOptimized));
+        assertLt(golfScore, naiveScore);
+        // Convergence rate, not a constant factor: ten vectors
+        // from 0 to 2^256 - 1, and Newton settles each in a
+        // handful of steps where binary search always pays 128.
+        assertLt(golfScore * 3, naiveScore);
+    }
 }
