@@ -14,15 +14,17 @@ library ExampleChallenges {
     string internal constant POPCOUNT_TITLE = "Count the set bits";
     string internal constant SORT_TITLE = "Sort eight numbers";
     string internal constant FIBONACCI_TITLE = "Fibonacci, fast";
+    string internal constant SQRT_TITLE = "Square root, exactly";
 
     /// @dev Per-vector caps: generous for the naive solutions (the
     ///   64-element sum, the 256-iteration bit loop, the 370-step
-    ///   Fibonacci recurrence), tight enough that an accidental
-    ///   quadratic still fails.
+    ///   Fibonacci recurrence, the 128-step binary search), tight
+    ///   enough that an accidental quadratic still fails.
     uint256 internal constant SUM_GAS_CAP = 200_000;
     uint256 internal constant POPCOUNT_GAS_CAP = 100_000;
     uint256 internal constant SORT_GAS_CAP = 50_000;
     uint256 internal constant FIBONACCI_GAS_CAP = 100_000;
+    uint256 internal constant SQRT_GAS_CAP = 100_000;
 
     /// @notice SumArray vectors: a small array, a 64-element array
     ///   (where the calldata walk pulls away), and the empty array
@@ -149,6 +151,26 @@ library ExampleChallenges {
             (a, b) = (b, a + b);
         }
         return a;
+    }
+
+    /// @notice Square root vectors: the small cases a reader can
+    ///   check by hand (perfect squares and one below them, where
+    ///   the floor bites), then growing magnitudes ending at the
+    ///   top of the range. Every root is known by construction —
+    ///   the input is k^2, k^2 - 1, or 2^256 - 1 whose root is
+    ///   2^128 - 1 — so no expected value is hand-typed from a
+    ///   calculator or derived by a second implementation that
+    ///   could share a bug with the first.
+    function sqrtVectors() internal pure returns (bytes[] memory inputs, bytes32[] memory expected) {
+        uint256 bigRoot = 1 << 127;
+        uint256[10] memory values = [uint256(0), 1, 2, 3, 4, 15, 16, 1e18, bigRoot * bigRoot, type(uint256).max];
+        uint256[10] memory roots = [uint256(0), 1, 1, 1, 2, 3, 4, 1e9, bigRoot, (1 << 128) - 1];
+        inputs = new bytes[](values.length);
+        expected = new bytes32[](values.length);
+        for (uint256 i = 0; i < values.length; ++i) {
+            inputs[i] = abi.encode(values[i]);
+            expected[i] = _hash(roots[i]);
+        }
     }
 
     function _hash(uint256 result) private pure returns (bytes32) {

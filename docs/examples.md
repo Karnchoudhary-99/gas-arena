@@ -1,6 +1,6 @@
 # Bundled example challenges
 
-Four challenges ship with the arena and are seeded into Season 1
+Five challenges ship with the arena and are seeded into Season 1
 by the deploy script (free entry, no prize pool). Each pairs a
 straightforward solution with a golfed one, and each teaches a
 different lesson — the scores below are the summed measured gas
@@ -17,12 +17,14 @@ forge script script/ExamplesDemo.s.sol
 | Count the set bits | 6 | 166,012 | 7,470 | 95% | Parallel bit tricks (SWAR) beat a loop |
 | Sort eight numbers | 6 | 119,040 | 24,148 | 79% | Fixed size enables a sorting network |
 | Fibonacci, fast | 8 | 105,697 | 15,644 | 85% | A better algorithm beats micro-golf |
+| Square root, exactly | 10 | 492,560 | 23,198 | 95% | Convergence rate: Newton vs binary search |
 
 The canonical vectors live in `src/examples/ExampleChallenges.sol`
 and are shared by the deploy script, the demo and the tests, so
 every surface registers exactly the same challenge. Expected
 outputs are derived by deliberately boring reference
-implementations in that file, never hand-typed.
+implementations in that file — or, for square root, known by
+construction — never hand-typed from a calculator.
 
 ## Sum the array
 
@@ -73,3 +75,29 @@ at the boundary, the identities hold modulo 2^256, and the
 domain guard is what keeps fib(n) itself exact. This is the one
 example where the gap is algorithmic, so it widens with every
 larger vector instead of being a fixed percentage.
+
+## Square root, exactly
+
+Input `abi.encode(uint256 x)`, output `abi.encode(floor(sqrt(x)))`
+— the exact integer root, defined for every uint256: the largest
+answer, sqrt(2^256 − 1) = 2^128 − 1, fits easily, so unlike
+Fibonacci there is no domain boundary to revert at. Vectors run
+from the small cases a reader can check by hand (perfect squares
+and one below them, where the floor bites) through 10^18 and
+(2^127)^2 to 2^256 − 1 itself. Every expected root is known by
+construction: the input is k², k² − 1, or the top of the range.
+
+The naive solution binary-searches [0, 2^128) — correct, and the
+midpoint square can never overflow — but it pays all 128 steps for
+x = 2 exactly as it does for x = 2^256 − 1, because the search
+knows nothing about the size of the input. The golfed one runs
+Newton's method seeded from the bit length of x: if x has b bits
+then sqrt(x) < 2^(b/2), so 2^ceil(b/2) starts above the root and
+each step y ← (y + x/y)/2 roughly doubles the correct bits,
+settling at the floor in a handful of iterations. The test suite
+fuzzes it against the binary search over the whole uint256 range
+and checks the defining property r² ≤ x < (r+1)² in division
+form — the form that cannot overflow where (r+1)² itself would
+wrap. At 492,560 vs 23,198 gas it is the largest naive total of
+the five, and the lesson is convergence rate: an algorithm that
+learns from the input's size beats one that searches blind.
