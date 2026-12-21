@@ -41,12 +41,16 @@ by construction (see [scoring.md](scoring.md)).
 | Sum the array (3 vectors) | 21,554 | 7,222 | 66% |
 | Count the set bits (6 vectors) | 166,012 | 7,470 | 95% |
 | Sort eight numbers (6 vectors) | 119,040 | 24,148 | 79% |
+| Fibonacci, fast (8 vectors) | 105,697 | 15,644 | 85% |
 
-The three golfing lessons differ on purpose: SumArray is about
+The four golfing lessons differ on purpose: SumArray is about
 avoiding the memory copy (walk calldata directly), PopCount is
-about replacing a loop with parallel bit tricks (SWAR), and
-SortEight is about fixed size enabling a branch-free sorting
-network (19 compare-swaps, the known optimum for 8 inputs).
+about replacing a loop with parallel bit tricks (SWAR), SortEight
+is about fixed size enabling a branch-free sorting network (19
+compare-swaps, the known optimum for 8 inputs), and Fibonacci is
+about the algorithm itself — O(log n) fast doubling against the
+O(n) recurrence, so its gap widens with the input. See
+[examples.md](examples.md) for the full catalog.
 
 ## Reproduce
 

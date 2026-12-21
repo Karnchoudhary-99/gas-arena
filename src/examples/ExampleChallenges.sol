@@ -13,13 +13,16 @@ library ExampleChallenges {
     string internal constant SUM_TITLE = "Sum the array";
     string internal constant POPCOUNT_TITLE = "Count the set bits";
     string internal constant SORT_TITLE = "Sort eight numbers";
+    string internal constant FIBONACCI_TITLE = "Fibonacci, fast";
 
     /// @dev Per-vector caps: generous for the naive solutions (the
-    ///   64-element sum and the 256-iteration bit loop), tight
-    ///   enough that an accidental quadratic still fails.
+    ///   64-element sum, the 256-iteration bit loop, the 370-step
+    ///   Fibonacci recurrence), tight enough that an accidental
+    ///   quadratic still fails.
     uint256 internal constant SUM_GAS_CAP = 200_000;
     uint256 internal constant POPCOUNT_GAS_CAP = 100_000;
     uint256 internal constant SORT_GAS_CAP = 50_000;
+    uint256 internal constant FIBONACCI_GAS_CAP = 100_000;
 
     /// @notice SumArray vectors: a small array, a 64-element array
     ///   (where the calldata walk pulls away), and the empty array
@@ -113,6 +116,39 @@ library ExampleChallenges {
             values[j] = key;
         }
         return values;
+    }
+
+    /// @notice Fibonacci vectors: the base cases, small values a
+    ///   reader can check by hand, then growing n where the O(n)
+    ///   loop and the O(log n) doubling pull apart, ending at the
+    ///   domain boundary fib(370) — the largest value that fits.
+    ///   Expected outputs come from the reference recurrence
+    ///   below, never hand-typed.
+    function fibonacciVectors() internal pure returns (bytes[] memory inputs, bytes32[] memory expected) {
+        uint256[8] memory values = [uint256(0), 1, 2, 10, 50, 100, 200, 370];
+        inputs = new bytes[](values.length);
+        expected = new bytes32[](values.length);
+        for (uint256 i = 0; i < values.length; ++i) {
+            inputs[i] = abi.encode(values[i]);
+            expected[i] = _hash(referenceFibonacci(values[i]));
+        }
+    }
+
+    /// @notice Deliberately boring recurrence used to derive
+    ///   expected outputs; correctness by inspection beats clever.
+    ///   Independent of both bundled solutions on purpose, so a
+    ///   shared bug cannot make a wrong answer look expected.
+    function referenceFibonacci(uint256 n) internal pure returns (uint256) {
+        uint256 a = 0;
+        uint256 b = 1;
+        for (uint256 i = 0; i < n; ++i) {
+            // The final step would compute fib(n + 1); at the
+            // n = 370 boundary that value does not fit, so stop
+            // updating b once the answer is already in hand.
+            if (i + 1 == n) return b;
+            (a, b) = (b, a + b);
+        }
+        return a;
     }
 
     function _hash(uint256 result) private pure returns (bytes32) {

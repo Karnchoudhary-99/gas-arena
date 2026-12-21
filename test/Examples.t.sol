@@ -7,6 +7,7 @@ import {ExampleChallenges} from "../src/examples/ExampleChallenges.sol";
 import {PopCountNaive, PopCountOptimized} from "../src/examples/PopCount.sol";
 import {SumArrayNaive, SumArrayOptimized} from "../src/examples/SumArray.sol";
 import {SortEightNaive, SortEightOptimized} from "../src/examples/SortEight.sol";
+import {FibonacciNaive, FibonacciOptimized} from "../src/examples/Fibonacci.sol";
 
 contract ExamplesTest is Test {
     Arena internal arena;
@@ -16,6 +17,8 @@ contract ExamplesTest is Test {
     SumArrayOptimized internal sumOptimized;
     SortEightNaive internal sortNaive;
     SortEightOptimized internal sortOptimized;
+    FibonacciNaive internal fibNaive;
+    FibonacciOptimized internal fibOptimized;
 
     function setUp() public {
         arena = new Arena();
@@ -25,6 +28,8 @@ contract ExamplesTest is Test {
         sumOptimized = new SumArrayOptimized();
         sortNaive = new SortEightNaive();
         sortOptimized = new SortEightOptimized();
+        fibNaive = new FibonacciNaive();
+        fibOptimized = new FibonacciOptimized();
     }
 
     function test_popCountKnownValues() public view {
@@ -96,6 +101,23 @@ contract ExamplesTest is Test {
         vm.prank(bob);
         uint256 sortGolfScore = arena.submit(sortId, address(sortOptimized));
         assertLt(sortGolfScore, sortNaiveScore);
+
+        (bytes[] memory fibInputs, bytes32[] memory fibExpected) = ExampleChallenges.fibonacciVectors();
+        uint256 fibId = arena.createChallenge(
+            ExampleChallenges.FIBONACCI_TITLE,
+            fibInputs,
+            fibExpected,
+            ExampleChallenges.FIBONACCI_GAS_CAP,
+            block.timestamp + 1 days
+        );
+        vm.prank(alice);
+        uint256 fibNaiveScore = arena.submit(fibId, address(fibNaive));
+        vm.prank(bob);
+        uint256 fibGolfScore = arena.submit(fibId, address(fibOptimized));
+        assertLt(fibGolfScore, fibNaiveScore);
+        // Algorithmic gap, not a constant-factor one: eight
+        // vectors up to n = 370 for a fraction of the loop's cost.
+        assertLt(fibGolfScore * 3, fibNaiveScore);
     }
 
     function test_sortEightKnownValues() public view {
@@ -132,5 +154,51 @@ contract ExamplesTest is Test {
 
     function _pop(PopCountNaive solution, uint256 value) internal view returns (uint256) {
         return abi.decode(solution.solve(abi.encode(value)), (uint256));
+    }
+
+    function test_fibonacciKnownValues() public view {
+        assertEq(_fib(fibOptimized, 0), 0);
+        assertEq(_fib(fibOptimized, 1), 1);
+        assertEq(_fib(fibOptimized, 2), 1);
+        assertEq(_fib(fibOptimized, 10), 55);
+        assertEq(_fib(fibOptimized, 50), 12_586_269_025);
+        assertEq(_fib(fibOptimized, 100), 354_224_848_179_261_915_075);
+        assertEq(_fib(fibNaive, 100), 354_224_848_179_261_915_075);
+    }
+
+    /// @notice Fast doubling is only trustworthy because this fuzz
+    ///   proves it against the naive recurrence over the whole
+    ///   legal domain, boundary included.
+    function testFuzz_fibonacciOptimizedMatchesNaive(uint256 n) public view {
+        n = bound(n, 0, 370);
+        assertEq(_fib(fibOptimized, n), _fib(fibNaive, n));
+    }
+
+    /// @notice The domain boundary: fib(370) is the largest value
+    ///   that fits, so both solutions return it exactly and both
+    ///   revert one step past it instead of wrapping. A hostile
+    ///   huge n also reverts fast — the naive loop overflows at
+    ///   fib(371) long before it could run away.
+    function test_fibonacciDomainBoundary() public {
+        uint256 fib370 = 94611056096305838013295371573764256526437182762229865607320618320601813254535;
+        assertEq(_fib(fibOptimized, 370), fib370);
+        assertEq(_fib(fibNaive, 370), fib370);
+
+        vm.expectRevert(abi.encodeWithSelector(FibonacciOptimized.FibonacciOverflow.selector, 371));
+        fibOptimized.solve(abi.encode(uint256(371)));
+        vm.expectRevert();
+        fibNaive.solve(abi.encode(uint256(371)));
+        vm.expectRevert(abi.encodeWithSelector(FibonacciOptimized.FibonacciOverflow.selector, type(uint256).max));
+        fibOptimized.solve(abi.encode(type(uint256).max));
+        vm.expectRevert();
+        fibNaive.solve(abi.encode(type(uint256).max));
+    }
+
+    function _fib(FibonacciOptimized solution, uint256 n) internal view returns (uint256) {
+        return abi.decode(solution.solve(abi.encode(n)), (uint256));
+    }
+
+    function _fib(FibonacciNaive solution, uint256 n) internal view returns (uint256) {
+        return abi.decode(solution.solve(abi.encode(n)), (uint256));
     }
 }
