@@ -26,7 +26,10 @@ contract Deploy is Script {
 
     error InvalidWindow(uint256 challengeDays, uint256 seasonDays);
 
-    function run() external returns (Arena arena, uint256 seasonId, uint256 sumId, uint256 popCountId, uint256 sortId) {
+    function run()
+        external
+        returns (Arena arena, uint256 seasonId, uint256 sumId, uint256 popCountId, uint256 sortId, uint256 fibonacciId)
+    {
         bool seed = vm.envOr("SEED_EXAMPLES", true);
         uint256 challengeDays = vm.envOr("CHALLENGE_DAYS", uint256(7));
         uint256 seasonDays = vm.envOr("SEASON_DAYS", uint256(14));
@@ -37,7 +40,7 @@ contract Deploy is Script {
         } else {
             vm.startBroadcast();
         }
-        (arena, seasonId, sumId, popCountId, sortId) = deploy(seed, challengeDays, seasonDays);
+        (arena, seasonId, sumId, popCountId, sortId, fibonacciId) = deploy(seed, challengeDays, seasonDays);
         vm.stopBroadcast();
 
         console.log("Arena deployed at", address(arena));
@@ -47,6 +50,7 @@ contract Deploy is Script {
             console.log("SumArray challenge id", sumId);
             console.log("PopCount challenge id", popCountId);
             console.log("SortEight challenge id", sortId);
+            console.log("Fibonacci challenge id", fibonacciId);
         } else {
             console.log("seeded examples: none (SEED_EXAMPLES=false)");
         }
@@ -57,7 +61,7 @@ contract Deploy is Script {
     ///   Unseeded ids come back as type(uint256).max.
     function deploy(bool seed, uint256 challengeDays, uint256 seasonDays)
         public
-        returns (Arena arena, uint256 seasonId, uint256 sumId, uint256 popCountId, uint256 sortId)
+        returns (Arena arena, uint256 seasonId, uint256 sumId, uint256 popCountId, uint256 sortId, uint256 fibonacciId)
     {
         if (seed && (challengeDays == 0 || seasonDays < challengeDays)) {
             revert InvalidWindow(challengeDays, seasonDays);
@@ -67,7 +71,8 @@ contract Deploy is Script {
         sumId = NONE;
         popCountId = NONE;
         sortId = NONE;
-        if (!seed) return (arena, seasonId, sumId, popCountId, sortId);
+        fibonacciId = NONE;
+        if (!seed) return (arena, seasonId, sumId, popCountId, sortId, fibonacciId);
 
         seasonId = arena.createSeason("Season 1", block.timestamp + seasonDays * 1 days);
         uint256 deadline = block.timestamp + challengeDays * 1 days;
@@ -92,11 +97,19 @@ contract Deploy is Script {
         );
         arena.attachToSeason(seasonId, sortId);
         arena.setChallengeTags(sortId, _tags2("sorting", "arrays"));
+
+        (bytes[] memory fibInputs, bytes32[] memory fibExpected) = ExampleChallenges.fibonacciVectors();
+        fibonacciId = arena.createChallenge(
+            ExampleChallenges.FIBONACCI_TITLE, fibInputs, fibExpected, ExampleChallenges.FIBONACCI_GAS_CAP, deadline
+        );
+        arena.attachToSeason(seasonId, fibonacciId);
+        arena.setChallengeTags(fibonacciId, _tags2("arithmetic", "algorithms"));
     }
 
     /// @dev Two-tag list for the seeded examples, so a fresh
     ///   deployment demonstrates topic discovery (the "arrays"
-    ///   feed holds SumArray and SortEight) from block one.
+    ///   feed holds SumArray and SortEight, "arithmetic" holds
+    ///   PopCount and Fibonacci) from block one.
     function _tags2(string memory a, string memory b) internal pure returns (string[] memory tags) {
         tags = new string[](2);
         tags[0] = a;
