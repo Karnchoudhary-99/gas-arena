@@ -1,6 +1,6 @@
 # Bundled example challenges
 
-Thirteen challenges ship with the arena and are seeded into Season 1
+Fourteen challenges ship with the arena and are seeded into Season 1
 by the deploy script (free entry, no prize pool). Each pairs a
 straightforward solution with a golfed one, and each teaches a
 different lesson — the scores below are the summed measured gas
@@ -26,6 +26,7 @@ forge script script/ExamplesDemo.s.sol
 | Digital root, by nines | 8 | 105,777 | 9,694 | 90% | The digit ritual is mod-nine arithmetic |
 | Parity, by folding | 8 | 181,434 | 8,976 | 95% | XOR-fold the word, never count |
 | Power of two, one bit | 8 | 285,021 | 9,015 | 96% | Clear the lowest set bit, check nothing remains |
+| Byte swap, by halves | 8 | 94,248 | 9,720 | 89% | Swap blocks of doubling width, not bytes |
 
 The canonical vectors live in `src/examples/ExampleChallenges.sol`
 and are shared by the deploy script, the demo and the tests, so
@@ -107,7 +108,7 @@ fuzzes it against the binary search over the whole uint256 range
 and checks the defining property r² ≤ x < (r+1)² in division
 form — the form that cannot overflow where (r+1)² itself would
 wrap. At 492,560 vs 23,198 gas it is the largest naive total of
-the thirteen, and the lesson is convergence rate: an algorithm that
+the fourteen, and the lesson is convergence rate: an algorithm that
 learns from the input's size beats one that searches blind.
 
 ## Power, by squaring
@@ -161,7 +162,7 @@ when the answer itself does not fit. The test suite fuzzes the
 closed form against the loop where the loop can reach, and
 against the defining recurrence T(n) − T(n − 1) = n over the
 full domain where it cannot. At 347,274 vs 10,558 gas (96%
-saved) it is the widest ratio of the thirteen.
+saved) it is the widest ratio of the fourteen.
 
 ## GCD, by remainder
 
@@ -336,3 +337,33 @@ with the popcount being one. At 285,021 vs 9,015 gas (96%
 saved) the lesson pairs with Parity: when only whether a count
 equals a value matters, test for the second bit instead of
 counting all of them.
+
+## Byte swap, by halves
+
+Input `abi.encode(uint256 x)`, output
+`abi.encode(byteSwap(x))` — the word with its thirty-two
+bytes in reverse order, the endianness flip every
+cross-system encoding eventually needs. Vectors cover the
+fixed points (0 and the full word mirror to themselves),
+single bytes at each end of the word, the alternating byte
+pattern, and irregular words. Expected outputs come from a
+reference that peels the lowest byte off and appends it to
+the answer thirty-two times, never hand-typed.
+
+The naive solution lifts each byte out and places it at its
+mirrored index — two shifts, a mask and an OR for every one
+of the thirty-two bytes. The golfed one notices that
+reversal is a permutation and permutations compose: swap
+neighbouring bytes, then neighbouring pairs, then quads,
+then eight-byte blocks, then the two halves, and after five
+masked swap steps every byte sits at its mirrored index,
+because the index's binary representation has been reversed
+bit by bit. The test suite fuzzes the network against the
+placement loop and the append reference over the full
+domain, and against the defining properties: swapping twice
+returns the original, the set-bit count is preserved, the
+byte at index k lands at index 31 - k, a lone byte moves to
+its mirrored index, and the swap distributes over XOR. At
+94,248 vs 9,720 gas (89% saved) the lesson pairs with
+ReverseBits one granularity up: when a permutation is built
+from halves, swap blocks, never elements.
