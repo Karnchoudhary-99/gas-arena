@@ -992,4 +992,28 @@ contract ExamplesTest is Test {
         // bit pays one subtraction however wide the word is.
         assertLt(golfScore * 5, naiveScore);
     }
+
+    /// @notice The byte-swap vectors scored in the arena
+    ///   itself, in their own frame like the power-of-two
+    ///   vectors above.
+    function test_byteSwapVectorsScoreAndGolfWins() public {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.byteSwapVectors();
+        uint256 id = arena.createChallenge(
+            ExampleChallenges.BYTE_SWAP_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.BYTE_SWAP_GAS_CAP,
+            block.timestamp + 1 days
+        );
+        vm.prank(makeAddr("alice"));
+        uint256 naiveScore = arena.submit(id, address(swapNaive));
+        vm.prank(makeAddr("bob"));
+        uint256 golfScore = arena.submit(id, address(swapOptimized));
+        assertLt(golfScore, naiveScore);
+        // Placement gap: the loop pays two shifts, a mask and
+        // an OR for each of the thirty-two bytes per vector,
+        // while five masked swap steps move every byte at once
+        // however the word is filled.
+        assertLt(golfScore * 3, naiveScore);
+    }
 }
