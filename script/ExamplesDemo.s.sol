@@ -15,11 +15,13 @@ import {GcdNaive, GcdOptimized} from "../src/examples/Gcd.sol";
 import {ReverseBitsNaive, ReverseBitsOptimized} from "../src/examples/ReverseBits.sol";
 import {LeadingZerosNaive, LeadingZerosOptimized} from "../src/examples/LeadingZeros.sol";
 import {DigitalRootNaive, DigitalRootOptimized} from "../src/examples/DigitalRoot.sol";
+import {ParityNaive, ParityOptimized} from "../src/examples/Parity.sol";
 
 /// @notice The bundled challenges side by side, using the exact
 ///   vectors the deploy script seeds: naive vs golfed on SumArray,
 ///   PopCount, SortEight, Fibonacci, Square root, Power,
-///   Triangular, GCD, ReverseBits, LeadingZeros and DigitalRoot, with
+///   Triangular, GCD, ReverseBits, LeadingZeros, DigitalRoot
+///   and Parity, with
 ///   percentage saved.
 ///   Simulation
 ///   only:
@@ -170,6 +172,19 @@ contract ExamplesDemo is Script {
             deadline,
             address(new DigitalRootNaive()),
             address(new DigitalRootOptimized())
+        );
+
+        (inputs, expected) = ExampleChallenges.parityVectors();
+        _show(
+            arena,
+            "Parity         ",
+            ExampleChallenges.PARITY_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.PARITY_GAS_CAP,
+            deadline,
+            address(new ParityNaive()),
+            address(new ParityOptimized())
         );
     }
 
