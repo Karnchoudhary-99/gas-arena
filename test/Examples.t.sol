@@ -827,4 +827,22 @@ contract ExamplesTest is Test {
         // mod-nine form pays one remainder whatever the input.
         assertLt(golfScore * 2, naiveScore);
     }
+
+    /// @notice The parity vectors scored in the arena itself, in
+    ///   their own frame like the digital-root vectors above.
+    function test_parityVectorsScoreAndGolfWins() public {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.parityVectors();
+        uint256 id = arena.createChallenge(
+            ExampleChallenges.PARITY_TITLE, inputs, expected, ExampleChallenges.PARITY_GAS_CAP, block.timestamp + 1 days
+        );
+        vm.prank(makeAddr("alice"));
+        uint256 naiveScore = arena.submit(id, address(parityNaive));
+        vm.prank(makeAddr("bob"));
+        uint256 golfScore = arena.submit(id, address(parityOptimized));
+        assertLt(golfScore, naiveScore);
+        // Parallel gap, not a constant factor: the loop pays 256
+        // iterations per vector while the fold pays eight shifts
+        // however wide the word is.
+        assertLt(golfScore * 5, naiveScore);
+    }
 }
