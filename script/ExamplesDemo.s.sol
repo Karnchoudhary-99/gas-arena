@@ -18,12 +18,13 @@ import {DigitalRootNaive, DigitalRootOptimized} from "../src/examples/DigitalRoo
 import {ParityNaive, ParityOptimized} from "../src/examples/Parity.sol";
 import {PowerOfTwoNaive, PowerOfTwoOptimized} from "../src/examples/PowerOfTwo.sol";
 import {ByteSwapNaive, ByteSwapOptimized} from "../src/examples/ByteSwap.sol";
+import {TrailingZerosNaive, TrailingZerosOptimized} from "../src/examples/TrailingZeros.sol";
 
 /// @notice The bundled challenges side by side, using the exact
 ///   vectors the deploy script seeds: naive vs golfed on SumArray,
 ///   PopCount, SortEight, Fibonacci, Square root, Power,
 ///   Triangular, GCD, ReverseBits, LeadingZeros, DigitalRoot,
-///   Parity, PowerOfTwo and ByteSwap, with
+///   Parity, PowerOfTwo, ByteSwap and TrailingZeros, with
 ///   percentage saved.
 ///   Simulation
 ///   only:
@@ -213,6 +214,19 @@ contract ExamplesDemo is Script {
             deadline,
             address(new ByteSwapNaive()),
             address(new ByteSwapOptimized())
+        );
+
+        (inputs, expected) = ExampleChallenges.trailingZerosVectors();
+        _show(
+            arena,
+            "TrailingZeros  ",
+            ExampleChallenges.TRAILING_ZEROS_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.TRAILING_ZEROS_GAS_CAP,
+            deadline,
+            address(new TrailingZerosNaive()),
+            address(new TrailingZerosOptimized())
         );
     }
 
