@@ -664,4 +664,28 @@ contract ExamplesTest is Test {
         // however wide the word is.
         assertLt(golfScore * 5, naiveScore);
     }
+
+    /// @notice The leading-zeros vectors scored in the arena
+    ///   itself, in their own frame like the reverse-bits
+    ///   vectors above.
+    function test_leadingZerosVectorsScoreAndGolfWins() public {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.leadingZerosVectors();
+        uint256 id = arena.createChallenge(
+            ExampleChallenges.LEADING_ZEROS_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.LEADING_ZEROS_GAS_CAP,
+            block.timestamp + 1 days
+        );
+        vm.prank(makeAddr("alice"));
+        uint256 naiveScore = arena.submit(id, address(clzNaive));
+        vm.prank(makeAddr("bob"));
+        uint256 golfScore = arena.submit(id, address(clzOptimized));
+        assertLt(golfScore, naiveScore);
+        // Search gap, not a constant factor: the scan pays one
+        // iteration per leading zero (the small vectors cost it
+        // ~250 each) while the binary search pays eight
+        // comparisons whatever the input.
+        assertLt(golfScore * 5, naiveScore);
+    }
 }
