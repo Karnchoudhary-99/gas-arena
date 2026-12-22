@@ -1,5 +1,5 @@
 GasBenchmarksTest:test_bench_createChallenge() (gas: 1974948)
-GasBenchmarksTest:test_bench_exampleScores() (gas: 43627948)
+GasBenchmarksTest:test_bench_exampleScores() (gas: 46616626)
 GasBenchmarksTest:test_bench_finalizeAndClaim() (gas: 3846803)
 GasBenchmarksTest:test_bench_leaderboardView() (gas: 5800742)
 GasBenchmarksTest:test_bench_practiceScore() (gas: 2162480)
