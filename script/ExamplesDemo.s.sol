@@ -13,11 +13,13 @@ import {PowerNaive, PowerOptimized} from "../src/examples/Power.sol";
 import {TriangularNaive, TriangularOptimized} from "../src/examples/Triangular.sol";
 import {GcdNaive, GcdOptimized} from "../src/examples/Gcd.sol";
 import {ReverseBitsNaive, ReverseBitsOptimized} from "../src/examples/ReverseBits.sol";
+import {LeadingZerosNaive, LeadingZerosOptimized} from "../src/examples/LeadingZeros.sol";
 
 /// @notice The bundled challenges side by side, using the exact
 ///   vectors the deploy script seeds: naive vs golfed on SumArray,
 ///   PopCount, SortEight, Fibonacci, Square root, Power,
-///   Triangular, GCD and ReverseBits, with percentage saved.
+///   Triangular, GCD, ReverseBits and LeadingZeros, with
+///   percentage saved.
 ///   Simulation
 ///   only:
 ///     forge script script/ExamplesDemo.s.sol
@@ -141,6 +143,19 @@ contract ExamplesDemo is Script {
             deadline,
             address(new ReverseBitsNaive()),
             address(new ReverseBitsOptimized())
+        );
+
+        (inputs, expected) = ExampleChallenges.leadingZerosVectors();
+        _show(
+            arena,
+            "Leading zeros  ",
+            ExampleChallenges.LEADING_ZEROS_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.LEADING_ZEROS_GAS_CAP,
+            deadline,
+            address(new LeadingZerosNaive()),
+            address(new LeadingZerosOptimized())
         );
     }
 
