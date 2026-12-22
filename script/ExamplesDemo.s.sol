@@ -14,11 +14,12 @@ import {TriangularNaive, TriangularOptimized} from "../src/examples/Triangular.s
 import {GcdNaive, GcdOptimized} from "../src/examples/Gcd.sol";
 import {ReverseBitsNaive, ReverseBitsOptimized} from "../src/examples/ReverseBits.sol";
 import {LeadingZerosNaive, LeadingZerosOptimized} from "../src/examples/LeadingZeros.sol";
+import {DigitalRootNaive, DigitalRootOptimized} from "../src/examples/DigitalRoot.sol";
 
 /// @notice The bundled challenges side by side, using the exact
 ///   vectors the deploy script seeds: naive vs golfed on SumArray,
 ///   PopCount, SortEight, Fibonacci, Square root, Power,
-///   Triangular, GCD, ReverseBits and LeadingZeros, with
+///   Triangular, GCD, ReverseBits, LeadingZeros and DigitalRoot, with
 ///   percentage saved.
 ///   Simulation
 ///   only:
@@ -156,6 +157,19 @@ contract ExamplesDemo is Script {
             deadline,
             address(new LeadingZerosNaive()),
             address(new LeadingZerosOptimized())
+        );
+
+        (inputs, expected) = ExampleChallenges.digitalRootVectors();
+        _show(
+            arena,
+            "Digital root   ",
+            ExampleChallenges.DIGITAL_ROOT_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.DIGITAL_ROOT_GAS_CAP,
+            deadline,
+            address(new DigitalRootNaive()),
+            address(new DigitalRootOptimized())
         );
     }
 

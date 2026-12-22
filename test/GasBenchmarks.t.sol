@@ -14,6 +14,7 @@ import {TriangularNaive, TriangularOptimized} from "../src/examples/Triangular.s
 import {GcdNaive, GcdOptimized} from "../src/examples/Gcd.sol";
 import {ReverseBitsNaive, ReverseBitsOptimized} from "../src/examples/ReverseBits.sol";
 import {LeadingZerosNaive, LeadingZerosOptimized} from "../src/examples/LeadingZeros.sol";
+import {DigitalRootNaive, DigitalRootOptimized} from "../src/examples/DigitalRoot.sol";
 
 /// @notice Gas benchmarks for the arena's own operations. A gas
 ///   golfing platform should know what its own transactions cost:
@@ -187,7 +188,7 @@ contract GasBenchmarksTest is Test {
         uint256 sqrtGolf = _scoreSqrt(address(new SqrtOptimized()));
         console.log("Square root naive/golf", sqrtNaive, sqrtGolf);
         // 128 binary-search steps per vector against Newton's
-        // handful: the naive total is the largest of the ten.
+        // handful: the naive total is the largest of the eleven.
         assertLt(sqrtGolf * 10, sqrtNaive);
 
         uint256 powerNaive = _scorePower(address(new PowerNaive()));
@@ -202,7 +203,7 @@ contract GasBenchmarksTest is Test {
         console.log("Triangular naive/golf", triangularNaive, triangularGolf);
         // One addition per term (up to 1_000) against one
         // multiplication per vector: the widest ratio of the
-        // ten, because the loop's cost is the input itself.
+        // eleven, because the loop's cost is the input itself.
         assertLt(triangularGolf * 20, triangularNaive);
 
         uint256 gcdNaive = _scoreGcd(address(new GcdNaive()));
@@ -226,6 +227,14 @@ contract GasBenchmarksTest is Test {
         // One scan iteration per leading zero (the small vectors
         // cost ~250 each) against eight halving comparisons.
         assertLt(clzGolf * 10, clzNaive);
+
+        uint256 rootNaive = _scoreDigitalRoot(address(new DigitalRootNaive()));
+        uint256 rootGolf = _scoreDigitalRoot(address(new DigitalRootOptimized()));
+        console.log("DigitalRoot naive/golf", rootNaive, rootGolf);
+        // A division and a remainder per decimal digit (78 of
+        // each on the full-width vectors) against one remainder:
+        // the digit loop is the ritual, the modulo is the math.
+        assertLt(rootGolf * 5, rootNaive);
     }
 
     function _scoreSum(address solution) internal returns (uint256) {
@@ -329,6 +338,19 @@ contract GasBenchmarksTest is Test {
             inputs,
             expected,
             ExampleChallenges.LEADING_ZEROS_GAS_CAP,
+            block.timestamp + 1 days
+        );
+        vm.prank(alice);
+        return arena.submit(id, solution);
+    }
+
+    function _scoreDigitalRoot(address solution) internal returns (uint256) {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.digitalRootVectors();
+        uint256 id = arena.createChallenge(
+            ExampleChallenges.DIGITAL_ROOT_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.DIGITAL_ROOT_GAS_CAP,
             block.timestamp + 1 days
         );
         vm.prank(alice);

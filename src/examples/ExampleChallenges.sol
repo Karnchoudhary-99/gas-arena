@@ -20,13 +20,15 @@ library ExampleChallenges {
     string internal constant GCD_TITLE = "GCD, by remainder";
     string internal constant REVERSE_BITS_TITLE = "Reverse the bits";
     string internal constant LEADING_ZEROS_TITLE = "Count the leading zeros";
+    string internal constant DIGITAL_ROOT_TITLE = "Digital root, by nines";
 
     /// @dev Per-vector caps: generous for the naive solutions (the
     ///   64-element sum, the 256-iteration bit loop, the 370-step
     ///   Fibonacci recurrence, the 128-step binary search, the
     ///   500-multiplication power loop, the 1_000-term triangular
     ///   accumulation, the 1_000-subtraction gcd, the 256-step
-    ///   bit-reversal loop, the 256-step leading-zero scan), tight
+    ///   bit-reversal loop, the 256-step leading-zero scan, the 78-digit first pass of
+    ///   the digital-root sum), tight
     ///   enough that an accidental quadratic still fails.
     uint256 internal constant SUM_GAS_CAP = 200_000;
     uint256 internal constant POPCOUNT_GAS_CAP = 100_000;
@@ -38,6 +40,7 @@ library ExampleChallenges {
     uint256 internal constant GCD_GAS_CAP = 200_000;
     uint256 internal constant REVERSE_BITS_GAS_CAP = 100_000;
     uint256 internal constant LEADING_ZEROS_GAS_CAP = 100_000;
+    uint256 internal constant DIGITAL_ROOT_GAS_CAP = 100_000;
 
     /// @notice SumArray vectors: a small array, a 64-element array
     ///   (where the calldata walk pulls away), and the empty array
@@ -357,6 +360,50 @@ library ExampleChallenges {
             x >>= 1;
         }
         return 256 - bitLength;
+    }
+
+    /// @notice Digital-root vectors: the two special cases a
+    ///   reader can check by hand (0 roots to 0, 9 roots to 9 and
+    ///   not to 0), a textbook chain (12345 -> 15 -> 6), then
+    ///   full-width inputs where the digit loop pays for all 78
+    ///   digits: the largest power of ten that fits (root 1), one
+    ///   below it (77 nines, root 9), two irregular words, and
+    ///   the top of the range. Expected outputs come from the
+    ///   reference below, never hand-typed.
+    function digitalRootVectors() internal pure returns (bytes[] memory inputs, bytes32[] memory expected) {
+        uint256[8] memory values = [
+            uint256(0),
+            uint256(9),
+            uint256(12345),
+            uint256(10) ** 77,
+            uint256(10) ** 77 - 1,
+            0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,
+            0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef,
+            type(uint256).max
+        ];
+        inputs = new bytes[](values.length);
+        expected = new bytes32[](values.length);
+        for (uint256 i = 0; i < values.length; ++i) {
+            inputs[i] = abi.encode(values[i]);
+            expected[i] = _hash(referenceDigitalRoot(values[i]));
+        }
+    }
+
+    /// @notice The definition itself, used to derive expected
+    ///   outputs: sum the decimal digits until one digit remains.
+    ///   Deliberately the boring form — the golfed solution's
+    ///   mod-nine shortcut is exactly what this reference exists
+    ///   to check, so it must not share the shortcut.
+    function referenceDigitalRoot(uint256 x) internal pure returns (uint256) {
+        while (x > 9) {
+            uint256 sum = 0;
+            while (x != 0) {
+                sum += x % 10;
+                x /= 10;
+            }
+            x = sum;
+        }
+        return x;
     }
 
     function _hash(uint256 result) private pure returns (bytes32) {

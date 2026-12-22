@@ -14,6 +14,7 @@ import {TriangularNaive, TriangularOptimized} from "../src/examples/Triangular.s
 import {GcdNaive, GcdOptimized} from "../src/examples/Gcd.sol";
 import {ReverseBitsNaive, ReverseBitsOptimized} from "../src/examples/ReverseBits.sol";
 import {LeadingZerosNaive, LeadingZerosOptimized} from "../src/examples/LeadingZeros.sol";
+import {DigitalRootNaive, DigitalRootOptimized} from "../src/examples/DigitalRoot.sol";
 
 contract ExamplesTest is Test {
     Arena internal arena;
@@ -37,6 +38,8 @@ contract ExamplesTest is Test {
     ReverseBitsOptimized internal reverseOptimized;
     LeadingZerosNaive internal clzNaive;
     LeadingZerosOptimized internal clzOptimized;
+    DigitalRootNaive internal rootNaive;
+    DigitalRootOptimized internal rootOptimized;
 
     function setUp() public {
         arena = new Arena();
@@ -60,6 +63,8 @@ contract ExamplesTest is Test {
         reverseOptimized = new ReverseBitsOptimized();
         clzNaive = new LeadingZerosNaive();
         clzOptimized = new LeadingZerosOptimized();
+        rootNaive = new DigitalRootNaive();
+        rootOptimized = new DigitalRootOptimized();
     }
 
     function test_popCountKnownValues() public view {
@@ -643,6 +648,59 @@ contract ExamplesTest is Test {
         return abi.decode(solution.solve(abi.encode(x)), (uint256));
     }
 
+    function test_digitalRootKnownValues() public view {
+        // The two special cases: zero roots to zero, and a
+        // multiple of nine roots to nine, never to zero.
+        assertEq(_root(rootOptimized, 0), 0);
+        assertEq(_root(rootNaive, 0), 0);
+        assertEq(_root(rootOptimized, 9), 9);
+        assertEq(_root(rootOptimized, 18), 9);
+        assertEq(_root(rootOptimized, 99), 9);
+        // Single digits are their own root; textbook chains.
+        assertEq(_root(rootOptimized, 7), 7);
+        assertEq(_root(rootOptimized, 10), 1);
+        assertEq(_root(rootOptimized, 12345), 6);
+        assertEq(_root(rootNaive, 12345), 6);
+        // Full width: the largest power of ten that fits roots
+        // to 1, one below it (77 nines) roots to 9, and the top
+        // of the range agrees with the digit-sum reference.
+        assertEq(_root(rootOptimized, uint256(10) ** 77), 1);
+        assertEq(_root(rootOptimized, uint256(10) ** 77 - 1), 9);
+        assertEq(_root(rootOptimized, type(uint256).max), ExampleChallenges.referenceDigitalRoot(type(uint256).max));
+        assertEq(_root(rootNaive, type(uint256).max), ExampleChallenges.referenceDigitalRoot(type(uint256).max));
+    }
+
+    /// @notice The mod-nine shortcut is only trustworthy because
+    ///   this fuzz proves it against the digit-sum loop and the
+    ///   definitional reference over the full 256-bit domain —
+    ///   the multiples of nine and the zero case are exactly
+    ///   where a careless `x % 9` goes wrong.
+    function testFuzz_digitalRootOptimizedMatchesNaiveAndReference(uint256 x) public view {
+        uint256 result = _root(rootOptimized, x);
+        assertEq(result, _root(rootNaive, x));
+        assertEq(result, ExampleChallenges.referenceDigitalRoot(x));
+    }
+
+    /// @notice The defining properties over the full domain: the
+    ///   root is a single digit, it is zero only for zero, it is
+    ///   congruent to the input modulo nine (the fact the whole
+    ///   shortcut rests on), and rooting a root changes nothing.
+    function testFuzz_digitalRootPropertiesOverFullDomain(uint256 x) public view {
+        uint256 result = _root(rootOptimized, x);
+        assertLe(result, 9);
+        assertEq(result == 0, x == 0);
+        assertEq(result % 9, x % 9);
+        assertEq(_root(rootOptimized, result), result);
+    }
+
+    function _root(DigitalRootOptimized solution, uint256 x) internal view returns (uint256) {
+        return abi.decode(solution.solve(abi.encode(x)), (uint256));
+    }
+
+    function _root(DigitalRootNaive solution, uint256 x) internal view returns (uint256) {
+        return abi.decode(solution.solve(abi.encode(x)), (uint256));
+    }
+
     /// @notice The reverse-bits vectors scored in the arena
     ///   itself, in their own frame like the gcd vectors above.
     function test_reverseBitsVectorsScoreAndGolfWins() public {
@@ -687,5 +745,29 @@ contract ExamplesTest is Test {
         // ~250 each) while the binary search pays eight
         // comparisons whatever the input.
         assertLt(golfScore * 5, naiveScore);
+    }
+
+    /// @notice The digital-root vectors scored in the arena
+    ///   itself, in their own frame like the leading-zeros
+    ///   vectors above.
+    function test_digitalRootVectorsScoreAndGolfWins() public {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.digitalRootVectors();
+        uint256 id = arena.createChallenge(
+            ExampleChallenges.DIGITAL_ROOT_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.DIGITAL_ROOT_GAS_CAP,
+            block.timestamp + 1 days
+        );
+        vm.prank(makeAddr("alice"));
+        uint256 naiveScore = arena.submit(id, address(rootNaive));
+        vm.prank(makeAddr("bob"));
+        uint256 golfScore = arena.submit(id, address(rootOptimized));
+        assertLt(golfScore, naiveScore);
+        // Width gap, not a constant factor: the digit loop pays
+        // a division and a remainder per decimal digit (the
+        // full-width vectors cost it ~78 of each) while the
+        // mod-nine form pays one remainder whatever the input.
+        assertLt(golfScore * 2, naiveScore);
     }
 }
