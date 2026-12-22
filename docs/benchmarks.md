@@ -51,8 +51,9 @@ by construction (see [scoring.md](scoring.md)).
 | Digital root, by nines (8 vectors) | 105,777 | 9,694 | 90% |
 | Parity, by folding (8 vectors) | 181,434 | 8,976 | 95% |
 | Power of two, one bit (8 vectors) | 285,021 | 9,015 | 96% |
+| Byte swap, by halves (8 vectors) | 94,248 | 9,720 | 89% |
 
-The thirteen golfing lessons differ on purpose: SumArray is about
+The fourteen golfing lessons differ on purpose: SumArray is about
 avoiding the memory copy (walk calldata directly), PopCount is
 about replacing a loop with parallel bit tricks (SWAR), SortEight
 is about fixed size enabling a branch-free sorting network (19
@@ -66,7 +67,7 @@ doubles the exponent already covered, so the cost tracks the
 exponent's bit length instead of the exponent, and Triangular
 is about the closed form: pairing terms turns an O(n)
 accumulation into one multiplication, the widest ratio of the
-thirteen because the loop's cost is the input itself, GCD is
+fourteen because the loop's cost is the input itself, GCD is
 about the strength of a step: the same Euclid algorithm pays
 per unit of quotient by subtraction and per bit by remainder,
 because one modulo does a whole run of subtractions at once,
@@ -84,7 +85,10 @@ XOR folds replace both the loop and the count itself, and
 PowerOfTwo is about testing existence instead of counting:
 clearing the lowest set bit with one subtraction answers
 whether a second bit exists, where the loop counts all 256
-positions to compare the total against one.
+positions to compare the total against one, and ByteSwap is
+about permutations composing by halves: five masked swap
+steps of doubling width reverse all thirty-two bytes where
+the loop places them one at a time.
 See
 [examples.md](examples.md) for the full
 catalog.
