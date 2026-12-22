@@ -17,12 +17,13 @@ import {LeadingZerosNaive, LeadingZerosOptimized} from "../src/examples/LeadingZ
 import {DigitalRootNaive, DigitalRootOptimized} from "../src/examples/DigitalRoot.sol";
 import {ParityNaive, ParityOptimized} from "../src/examples/Parity.sol";
 import {PowerOfTwoNaive, PowerOfTwoOptimized} from "../src/examples/PowerOfTwo.sol";
+import {ByteSwapNaive, ByteSwapOptimized} from "../src/examples/ByteSwap.sol";
 
 /// @notice The bundled challenges side by side, using the exact
 ///   vectors the deploy script seeds: naive vs golfed on SumArray,
 ///   PopCount, SortEight, Fibonacci, Square root, Power,
 ///   Triangular, GCD, ReverseBits, LeadingZeros, DigitalRoot,
-///   Parity and PowerOfTwo, with
+///   Parity, PowerOfTwo and ByteSwap, with
 ///   percentage saved.
 ///   Simulation
 ///   only:
@@ -199,6 +200,19 @@ contract ExamplesDemo is Script {
             deadline,
             address(new PowerOfTwoNaive()),
             address(new PowerOfTwoOptimized())
+        );
+
+        (inputs, expected) = ExampleChallenges.byteSwapVectors();
+        _show(
+            arena,
+            "ByteSwap       ",
+            ExampleChallenges.BYTE_SWAP_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.BYTE_SWAP_GAS_CAP,
+            deadline,
+            address(new ByteSwapNaive()),
+            address(new ByteSwapOptimized())
         );
     }
 
