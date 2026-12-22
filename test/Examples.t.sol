@@ -746,4 +746,28 @@ contract ExamplesTest is Test {
         // comparisons whatever the input.
         assertLt(golfScore * 5, naiveScore);
     }
+
+    /// @notice The digital-root vectors scored in the arena
+    ///   itself, in their own frame like the leading-zeros
+    ///   vectors above.
+    function test_digitalRootVectorsScoreAndGolfWins() public {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.digitalRootVectors();
+        uint256 id = arena.createChallenge(
+            ExampleChallenges.DIGITAL_ROOT_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.DIGITAL_ROOT_GAS_CAP,
+            block.timestamp + 1 days
+        );
+        vm.prank(makeAddr("alice"));
+        uint256 naiveScore = arena.submit(id, address(rootNaive));
+        vm.prank(makeAddr("bob"));
+        uint256 golfScore = arena.submit(id, address(rootOptimized));
+        assertLt(golfScore, naiveScore);
+        // Width gap, not a constant factor: the digit loop pays
+        // a division and a remainder per decimal digit (the
+        // full-width vectors cost it ~78 of each) while the
+        // mod-nine form pays one remainder whatever the input.
+        assertLt(golfScore * 2, naiveScore);
+    }
 }
