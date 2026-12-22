@@ -12,6 +12,7 @@ import {PowerOptimized} from "../src/examples/Power.sol";
 import {TriangularOptimized} from "../src/examples/Triangular.sol";
 import {GcdOptimized} from "../src/examples/Gcd.sol";
 import {ReverseBitsOptimized} from "../src/examples/ReverseBits.sol";
+import {LeadingZerosOptimized} from "../src/examples/LeadingZeros.sol";
 import {Deploy} from "../script/Deploy.s.sol";
 
 contract DeployTest is Test {
@@ -24,9 +25,9 @@ contract DeployTest is Test {
     function test_seededDeployCreatesPlayableSeason() public {
         (Arena arena, uint256[] memory ids) = deployer.deploy(true, 7, 14);
         assertEq(arena.seasonCount(), 1);
-        assertEq(arena.challengeCount(), 9);
+        assertEq(arena.challengeCount(), 10);
         (,, uint256 endsAt, uint256 challenges,) = arena.getSeason(ids[0]);
-        assertEq(challenges, 9);
+        assertEq(challenges, 10);
         assertEq(endsAt, block.timestamp + 14 days);
 
         (, string memory sumTitle,,,,,,) = arena.getChallenge(ids[1]);
@@ -47,6 +48,8 @@ contract DeployTest is Test {
         assertEq(gcdTitle, "GCD, by remainder");
         (, string memory reverseTitle,,,,,,) = arena.getChallenge(ids[9]);
         assertEq(reverseTitle, "Reverse the bits");
+        (, string memory clzTitle,,,,,,) = arena.getChallenge(ids[10]);
+        assertEq(clzTitle, "Count the leading zeros");
 
         // Seeded challenges are free entry, no prize pool.
         (uint256 entryFee, uint256 pool,,) = arena.getPrizeInfo(ids[1]);
@@ -55,7 +58,7 @@ contract DeployTest is Test {
     }
 
     /// @notice Seeded challenges are tagged for topic discovery from
-    ///   block one. Split from the season test above: nine titles
+    ///   block one. Split from the season test above: ten titles
     ///   plus the tag assertions overflowed the compiler stack in
     ///   one frame.
     function test_seededChallengesAreTagged() public {
@@ -77,13 +80,17 @@ contract DeployTest is Test {
         assertTrue(arena.hasTag(ids[8], "algorithms"));
         assertTrue(arena.hasTag(ids[9], "bit-tricks"));
         assertTrue(arena.hasTag(ids[9], "algorithms"));
+        assertTrue(arena.hasTag(ids[10], "bit-tricks"));
+        assertTrue(arena.hasTag(ids[10], "algorithms"));
         assertEq(
             arena.tagChallengeCount("arithmetic"),
             6,
             "PopCount, Fibonacci, Square root, Power, Triangular and GCD share the arithmetic feed"
         );
         assertEq(arena.tagChallengeCount("arrays"), 2, "SumArray and SortEight share the arrays feed");
-        assertEq(arena.tagChallengeCount("bit-tricks"), 2, "PopCount and ReverseBits share the bit-tricks feed");
+        assertEq(
+            arena.tagChallengeCount("bit-tricks"), 3, "PopCount, ReverseBits and LeadingZeros share the bit-tricks feed"
+        );
         (uint256[] memory arraysFeed, uint256 arraysTotal) = arena.openChallengesByTag("arrays", 0, 10);
         assertEq(arraysTotal, 2);
         assertEq(arraysFeed.length, 2);
@@ -92,7 +99,7 @@ contract DeployTest is Test {
     /// @notice Every seeded challenge accepts its golfed solution
     ///   immediately — a fresh deployment is playable, not just
     ///   well-labelled. Split from the season test above because
-    ///   holding every id plus nine submissions in one frame
+    ///   holding every id plus ten submissions in one frame
     ///   overflowed the compiler stack.
     function test_seededChallengesAreImmediatelyPlayable() public {
         (Arena arena, uint256[] memory ids) = deployer.deploy(true, 7, 14);
@@ -115,13 +122,15 @@ contract DeployTest is Test {
         assertGt(arena.submit(ids[8], address(new GcdOptimized())), 0);
         vm.prank(player);
         assertGt(arena.submit(ids[9], address(new ReverseBitsOptimized())), 0);
+        vm.prank(player);
+        assertGt(arena.submit(ids[10], address(new LeadingZerosOptimized())), 0);
     }
 
     function test_unseededDeployIsBareArena() public {
         (Arena arena, uint256[] memory ids) = deployer.deploy(false, 7, 14);
         assertEq(arena.seasonCount(), 0);
         assertEq(arena.challengeCount(), 0);
-        assertEq(ids.length, 10);
+        assertEq(ids.length, 11);
         for (uint256 i = 0; i < ids.length; ++i) {
             assertEq(ids[i], type(uint256).max);
         }
