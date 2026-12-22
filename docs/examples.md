@@ -1,6 +1,6 @@
 # Bundled example challenges
 
-Fourteen challenges ship with the arena and are seeded into Season 1
+Fifteen challenges ship with the arena and are seeded into Season 1
 by the deploy script (free entry, no prize pool). Each pairs a
 straightforward solution with a golfed one, and each teaches a
 different lesson — the scores below are the summed measured gas
@@ -27,6 +27,7 @@ forge script script/ExamplesDemo.s.sol
 | Parity, by folding | 8 | 181,434 | 8,976 | 95% | XOR-fold the word, never count |
 | Power of two, one bit | 8 | 285,021 | 9,015 | 96% | Clear the lowest set bit, check nothing remains |
 | Byte swap, by halves | 8 | 94,248 | 9,720 | 89% | Swap blocks of doubling width, not bytes |
+| Trailing zeros, by halves | 8 | 82,066 | 15,199 | 81% | Search halves the word, the loop pays per zero |
 
 The canonical vectors live in `src/examples/ExampleChallenges.sol`
 and are shared by the deploy script, the demo and the tests, so
@@ -108,7 +109,7 @@ fuzzes it against the binary search over the whole uint256 range
 and checks the defining property r² ≤ x < (r+1)² in division
 form — the form that cannot overflow where (r+1)² itself would
 wrap. At 492,560 vs 23,198 gas it is the largest naive total of
-the fourteen, and the lesson is convergence rate: an algorithm that
+the fifteen, and the lesson is convergence rate: an algorithm that
 learns from the input's size beats one that searches blind.
 
 ## Power, by squaring
@@ -162,7 +163,7 @@ when the answer itself does not fit. The test suite fuzzes the
 closed form against the loop where the loop can reach, and
 against the defining recurrence T(n) − T(n − 1) = n over the
 full domain where it cannot. At 347,274 vs 10,558 gas (96%
-saved) it is the widest ratio of the fourteen.
+saved) it is the widest ratio of the fifteen.
 
 ## GCD, by remainder
 
@@ -367,3 +368,35 @@ its mirrored index, and the swap distributes over XOR. At
 94,248 vs 9,720 gas (89% saved) the lesson pairs with
 ReverseBits one granularity up: when a permutation is built
 from halves, swap blocks, never elements.
+
+## Trailing zeros, by halves
+
+Input `abi.encode(uint256 x)`, output
+`abi.encode(ctz(x))` — the count of zero bits below the
+lowest set bit, so odd words answer 0, 2^k answers k, and 0
+answers 256 by convention. Vectors cover the convention,
+the free odd answers (1 and the full word), powers of two
+at several heights up to 2^255, a byte parked at the top of
+the word, and irregular words. Expected outputs come from
+a reference that divides the word by two while it stays
+even and counts the divisions, never hand-typed.
+
+The naive solution walks up from the bottom bit until a set
+bit is found, so its cost is the answer itself: a word
+whose lowest set bit sits at height 255 pays 256 iterations
+to hear so. The golfed one notices that finding the lowest
+set bit is a search, and search halves: ask whether the low
+128 bits are all zero, then the next 64, and so on down to
+1, shifting the surviving bits down as each answer lands.
+Eight questions replace up to 256 inspections, and the cost
+stops depending on where the first set bit sits. The test
+suite fuzzes the search against the bit scan and the
+division reference over the full domain, and against the
+defining properties: the count never exceeds 256, zero
+counts 256 and odd words 0, a lone bit counts its own
+height, shifting the zeros away leaves an odd word,
+shifting zeros in adds to the count, and isolating the
+lowest set bit changes nothing. At 82,066 vs 15,199 gas
+(81% saved) the lesson pairs with LeadingZeros from the
+other end of the word: when the loop's cost is the answer,
+search by halves instead.

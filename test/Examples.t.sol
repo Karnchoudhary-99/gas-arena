@@ -18,6 +18,7 @@ import {DigitalRootNaive, DigitalRootOptimized} from "../src/examples/DigitalRoo
 import {ParityNaive, ParityOptimized} from "../src/examples/Parity.sol";
 import {PowerOfTwoNaive, PowerOfTwoOptimized} from "../src/examples/PowerOfTwo.sol";
 import {ByteSwapNaive, ByteSwapOptimized} from "../src/examples/ByteSwap.sol";
+import {TrailingZerosNaive, TrailingZerosOptimized} from "../src/examples/TrailingZeros.sol";
 
 contract ExamplesTest is Test {
     Arena internal arena;
@@ -49,6 +50,8 @@ contract ExamplesTest is Test {
     PowerOfTwoOptimized internal pow2Optimized;
     ByteSwapNaive internal swapNaive;
     ByteSwapOptimized internal swapOptimized;
+    TrailingZerosNaive internal ctzNaive;
+    TrailingZerosOptimized internal ctzOptimized;
 
     function setUp() public {
         arena = new Arena();
@@ -80,6 +83,8 @@ contract ExamplesTest is Test {
         pow2Optimized = new PowerOfTwoOptimized();
         swapNaive = new ByteSwapNaive();
         swapOptimized = new ByteSwapOptimized();
+        ctzNaive = new TrailingZerosNaive();
+        ctzOptimized = new TrailingZerosOptimized();
     }
 
     function test_popCountKnownValues() public view {
@@ -881,6 +886,73 @@ contract ExamplesTest is Test {
         return abi.decode(solution.solve(abi.encode(x)), (uint256));
     }
 
+    function test_trailingZerosKnownValues() public view {
+        // The convention: zero is all trailing zeros.
+        assertEq(_ctz(ctzOptimized, 0), 256);
+        assertEq(_ctz(ctzNaive, 0), 256);
+        // Odd words answer for free.
+        assertEq(_ctz(ctzOptimized, 1), 0);
+        assertEq(_ctz(ctzOptimized, type(uint256).max), 0);
+        assertEq(_ctz(ctzNaive, 0xdeadbeef), 0);
+        // Small counts a reader can check by hand.
+        assertEq(_ctz(ctzOptimized, 2), 1);
+        assertEq(_ctz(ctzOptimized, 12), 2);
+        assertEq(_ctz(ctzOptimized, 0xff00), 8);
+        // Powers of two count their own height, up to the top.
+        assertEq(_ctz(ctzOptimized, uint256(1) << 100), 100);
+        assertEq(_ctz(ctzOptimized, uint256(1) << 255), 255);
+        assertEq(_ctz(ctzNaive, uint256(1) << 255), 255);
+        // Parked blocks count the empty space below them.
+        assertEq(_ctz(ctzOptimized, uint256(0xff) << 248), 248);
+        assertEq(_ctz(ctzOptimized, uint256(3) << 100), 100);
+        assertEq(_ctz(ctzOptimized, uint256(0xdeadbeef) << 40), 40);
+        // Irregular word ending in 0x3200: a zero byte, then
+        // 0x32 = 0b00110010 contributes one more.
+        assertEq(_ctz(ctzOptimized, 0x0123456789abcdeffedcba98765432100123456789abcdeffedcba9876543200), 9);
+    }
+
+    /// @notice The halving search is only trustworthy because
+    ///   this fuzz proves it against the upward bit scan and
+    ///   the division reference over the full 256-bit domain —
+    ///   one wrong block mask would miscount exactly the
+    ///   words whose lowest set bit sits in that block.
+    function testFuzz_trailingZerosOptimizedMatchesNaiveAndReference(uint256 x) public view {
+        uint256 result = _ctz(ctzOptimized, x);
+        assertEq(result, _ctz(ctzNaive, x));
+        assertEq(result, ExampleChallenges.referenceTrailingZeros(x));
+    }
+
+    /// @notice The defining properties over the full domain:
+    ///   the count never exceeds the word; zero counts 256 and
+    ///   odd words count 0; a lone bit counts its own height;
+    ///   shifting the zeros away leaves an odd word; shifting
+    ///   zeros in adds to the count while the lowest set bit
+    ///   stays inside the word; and isolating the lowest set
+    ///   bit does not change the count.
+    function testFuzz_trailingZerosPropertiesOverFullDomain(uint256 x, uint8 k) public view {
+        uint256 result = _ctz(ctzOptimized, x);
+        assertLe(result, 256);
+        if (x == 0) {
+            assertEq(result, 256);
+        } else {
+            assertLt(result, 256);
+            assertEq((x >> result) & 1, 1);
+            assertEq(_ctz(ctzOptimized, x & (~x + 1)), result);
+            uint256 shift = k % (256 - result);
+            assertEq(_ctz(ctzOptimized, x << shift), result + shift);
+        }
+        if (x % 2 == 1) assertEq(result, 0);
+        assertEq(_ctz(ctzOptimized, uint256(1) << k), k);
+    }
+
+    function _ctz(TrailingZerosOptimized solution, uint256 x) internal view returns (uint256) {
+        return abi.decode(solution.solve(abi.encode(x)), (uint256));
+    }
+
+    function _ctz(TrailingZerosNaive solution, uint256 x) internal view returns (uint256) {
+        return abi.decode(solution.solve(abi.encode(x)), (uint256));
+    }
+
     /// @notice The reverse-bits vectors scored in the arena
     ///   itself, in their own frame like the gcd vectors above.
     function test_reverseBitsVectorsScoreAndGolfWins() public {
@@ -1014,6 +1086,30 @@ contract ExamplesTest is Test {
         // an OR for each of the thirty-two bytes per vector,
         // while five masked swap steps move every byte at once
         // however the word is filled.
+        assertLt(golfScore * 3, naiveScore);
+    }
+
+    /// @notice The trailing-zeros vectors scored in the arena
+    ///   itself, in their own frame like the byte-swap
+    ///   vectors above.
+    function test_trailingZerosVectorsScoreAndGolfWins() public {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.trailingZerosVectors();
+        uint256 id = arena.createChallenge(
+            ExampleChallenges.TRAILING_ZEROS_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.TRAILING_ZEROS_GAS_CAP,
+            block.timestamp + 1 days
+        );
+        vm.prank(makeAddr("alice"));
+        uint256 naiveScore = arena.submit(id, address(ctzNaive));
+        vm.prank(makeAddr("bob"));
+        uint256 golfScore = arena.submit(id, address(ctzOptimized));
+        assertLt(golfScore, naiveScore);
+        // Search gap: the scan pays one iteration per trailing
+        // zero — the vectors park set bits at heights 40 to
+        // 255 — while eight halving questions find the lowest
+        // set bit however high it sits.
         assertLt(golfScore * 3, naiveScore);
     }
 }
