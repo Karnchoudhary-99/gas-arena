@@ -22,6 +22,7 @@ library ExampleChallenges {
     string internal constant LEADING_ZEROS_TITLE = "Count the leading zeros";
     string internal constant DIGITAL_ROOT_TITLE = "Digital root, by nines";
     string internal constant PARITY_TITLE = "Parity, by folding";
+    string internal constant POWER_OF_TWO_TITLE = "Power of two, one bit";
 
     /// @dev Per-vector caps: generous for the naive solutions (the
     ///   64-element sum, the 256-iteration bit loop, the 370-step
@@ -30,7 +31,7 @@ library ExampleChallenges {
     ///   accumulation, the 1_000-subtraction gcd, the 256-step
     ///   bit-reversal loop, the 256-step leading-zero scan, the 78-digit first pass of
     ///   the digital-root sum, the 256-iteration parity bit
-    ///   loop), tight
+    ///   loop, the 256-iteration power-of-two bit count), tight
     ///   enough that an accidental quadratic still fails.
     uint256 internal constant SUM_GAS_CAP = 200_000;
     uint256 internal constant POPCOUNT_GAS_CAP = 100_000;
@@ -44,6 +45,7 @@ library ExampleChallenges {
     uint256 internal constant LEADING_ZEROS_GAS_CAP = 100_000;
     uint256 internal constant DIGITAL_ROOT_GAS_CAP = 100_000;
     uint256 internal constant PARITY_GAS_CAP = 100_000;
+    uint256 internal constant POWER_OF_TWO_GAS_CAP = 100_000;
 
     /// @notice SumArray vectors: a small array, a 64-element array
     ///   (where the calldata walk pulls away), and the empty array
@@ -443,6 +445,45 @@ library ExampleChallenges {
     ///   answer look expected.
     function referenceParity(uint256 x) internal pure returns (uint256) {
         return referencePopCount(x) % 2;
+    }
+
+    /// @notice Power-of-two vectors: zero (not a power of two,
+    ///   the case the golfed form must special-case), single bits
+    ///   at each end of the word and in the middle (1, 2^128,
+    ///   2^255), near misses one above a power (3, 2^128 + 1),
+    ///   a full byte, and the full word. Expected outputs come
+    ///   from the reference below, never hand-typed.
+    function powerOfTwoVectors() internal pure returns (bytes[] memory inputs, bytes32[] memory expected) {
+        uint256[8] memory values = [
+            uint256(0),
+            uint256(1),
+            uint256(3),
+            uint256(0xff),
+            uint256(1) << 128,
+            (uint256(1) << 128) + 1,
+            uint256(1) << 255,
+            type(uint256).max
+        ];
+        inputs = new bytes[](values.length);
+        expected = new bytes32[](values.length);
+        for (uint256 i = 0; i < values.length; ++i) {
+            inputs[i] = abi.encode(values[i]);
+            expected[i] = _hash(referencePowerOfTwo(values[i]));
+        }
+    }
+
+    /// @notice The definition itself, used to derive expected
+    ///   outputs: halve the word while it stays even and answer
+    ///   whether exactly one is left. Neither bundled solution
+    ///   divides — the naive one counts bits, the golfed one
+    ///   clears the lowest — so a shared bug cannot make a
+    ///   wrong answer look expected.
+    function referencePowerOfTwo(uint256 x) internal pure returns (uint256) {
+        if (x == 0) return 0;
+        while (x % 2 == 0) {
+            x /= 2;
+        }
+        return x == 1 ? 1 : 0;
     }
 
     function _hash(uint256 result) private pure returns (bytes32) {

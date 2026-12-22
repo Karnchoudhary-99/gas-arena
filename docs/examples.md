@@ -1,6 +1,6 @@
 # Bundled example challenges
 
-Twelve challenges ship with the arena and are seeded into Season 1
+Thirteen challenges ship with the arena and are seeded into Season 1
 by the deploy script (free entry, no prize pool). Each pairs a
 straightforward solution with a golfed one, and each teaches a
 different lesson — the scores below are the summed measured gas
@@ -25,6 +25,7 @@ forge script script/ExamplesDemo.s.sol
 | Count the leading zeros | 8 | 221,386 | 12,629 | 94% | Binary search the word, don't scan it |
 | Digital root, by nines | 8 | 105,777 | 9,694 | 90% | The digit ritual is mod-nine arithmetic |
 | Parity, by folding | 8 | 181,434 | 8,976 | 95% | XOR-fold the word, never count |
+| Power of two, one bit | 8 | 285,021 | 9,015 | 96% | Clear the lowest set bit, check nothing remains |
 
 The canonical vectors live in `src/examples/ExampleChallenges.sol`
 and are shared by the deploy script, the demo and the tests, so
@@ -106,7 +107,7 @@ fuzzes it against the binary search over the whole uint256 range
 and checks the defining property r² ≤ x < (r+1)² in division
 form — the form that cannot overflow where (r+1)² itself would
 wrap. At 492,560 vs 23,198 gas it is the largest naive total of
-the twelve, and the lesson is convergence rate: an algorithm that
+the thirteen, and the lesson is convergence rate: an algorithm that
 learns from the input's size beats one that searches blind.
 
 ## Power, by squaring
@@ -160,7 +161,7 @@ when the answer itself does not fit. The test suite fuzzes the
 closed form against the loop where the loop can reach, and
 against the defining recurrence T(n) − T(n − 1) = n over the
 full domain where it cannot. At 347,274 vs 10,558 gas (96%
-saved) it is the widest ratio of the twelve.
+saved) it is the widest ratio of the thirteen.
 
 ## GCD, by remainder
 
@@ -303,3 +304,35 @@ parities, and mirroring the word changes nothing. At 181,434 vs
 8,976 gas (95% saved) the lesson pairs with PopCount: when only
 the remainder of a count matters, do the arithmetic modulo two
 from the start instead of counting and discarding.
+
+## Power of two, one bit
+
+Input `abi.encode(uint256 x)`, output
+`abi.encode(isPowerOfTwo(x))` — 1 when x is a power of two
+(1, 2, 4, ...), 0 otherwise, zero included. Vectors cover zero
+(the case the golfed form must special-case), single bits at
+each end of the word and in the middle (1, 2^128, 2^255), near
+misses one above a power (3, 2^128 + 1), a full byte, and the
+full word. Expected outputs come from a reference that halves
+the word while it stays even and answers whether exactly one
+is left, never hand-typed.
+
+The naive solution counts all 256 bit positions and answers
+whether the count is one — a shift, a mask and an add per
+position to produce a number the answer only compares against
+one. The golfed one notices that a power of two is a word with
+a single set bit, and subtracting one borrows through that
+bit: `x - 1` clears it and sets every bit below it, so
+`x & (x - 1)` is zero exactly when no second set bit survives
+the AND. Zero needs its explicit check, since `0 & (0 - 1)`
+is also zero but zero is not a power of two, and the
+short-circuit order keeps checked arithmetic away from the
+underflow. The test suite fuzzes the form against the bit
+count and the halving reference over the full domain, and
+against the defining properties: a single-bit answer, every
+single-bit word answers one, adding any second bit answers
+zero, doubling a power stays a power, and the answer agrees
+with the popcount being one. At 285,021 vs 9,015 gas (96%
+saved) the lesson pairs with Parity: when only whether a count
+equals a value matters, test for the second bit instead of
+counting all of them.

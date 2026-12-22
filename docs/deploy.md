@@ -1,12 +1,13 @@
 # Deploying gas-arena
 
 One script, `script/Deploy.s.sol`, deploys the `Arena` contract and
-(optionally) seeds Season 1 with the twelve bundled example challenges —
+(optionally) seeds Season 1 with the thirteen bundled example challenges —
 "Sum the array", "Count the set bits", "Sort eight numbers",
 "Fibonacci, fast", "Square root, exactly", "Power, by squaring",
 "Triangular, closed form", "GCD, by remainder",
 "Reverse the bits", "Count the leading zeros",
-"Digital root, by nines" and "Parity, by folding" (see
+"Digital root, by nines", "Parity, by folding" and
+"Power of two, one bit" (see
 [examples.md](examples.md)), free entry, no
 prize pool.
 Seeding money is deliberately not part of deployment: prize pools are

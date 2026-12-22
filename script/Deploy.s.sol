@@ -56,6 +56,7 @@ contract Deploy is Script {
             console.log("LeadingZeros challenge id", ids[10]);
             console.log("DigitalRoot challenge id", ids[11]);
             console.log("Parity challenge id", ids[12]);
+            console.log("PowerOfTwo challenge id", ids[13]);
         } else {
             console.log("seeded examples: none (SEED_EXAMPLES=false)");
         }
@@ -65,7 +66,7 @@ contract Deploy is Script {
     ///   tests can exercise exactly what run() sends on-chain.
     ///   `ids` is [season, SumArray, PopCount, SortEight, Fibonacci,
     ///   Square root, Power, Triangular, GCD, ReverseBits,
-    ///   LeadingZeros, DigitalRoot, Parity];
+    ///   LeadingZeros, DigitalRoot, Parity, PowerOfTwo];
     ///   unseeded entries come back as type(uint256).max. An array
     ///   rather than ten
     ///   named returns:
@@ -79,7 +80,7 @@ contract Deploy is Script {
             revert InvalidWindow(challengeDays, seasonDays);
         }
         arena = new Arena();
-        ids = new uint256[](13);
+        ids = new uint256[](14);
         for (uint256 i = 0; i < ids.length; ++i) {
             ids[i] = NONE;
         }
@@ -234,6 +235,19 @@ contract Deploy is Script {
             "bit-tricks",
             "algorithms"
         );
+
+        (inputs, expected) = ExampleChallenges.powerOfTwoVectors();
+        ids[13] = _seed(
+            arena,
+            ids[0],
+            deadline,
+            ExampleChallenges.POWER_OF_TWO_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.POWER_OF_TWO_GAS_CAP,
+            "bit-tricks",
+            "algorithms"
+        );
     }
 
     /// @dev Create one seeded challenge, attach it to the season
@@ -261,7 +275,7 @@ contract Deploy is Script {
     ///   feed holds SumArray and SortEight, "arithmetic" holds
     ///   PopCount, Fibonacci, Square root, Power, Triangular,
     ///   GCD and DigitalRoot, "bit-tricks" holds PopCount,
-    ///   ReverseBits, LeadingZeros and Parity)
+    ///   ReverseBits, LeadingZeros, Parity and PowerOfTwo)
     ///   from block
     ///   one.
     function _tags2(string memory a, string memory b) internal pure returns (string[] memory tags) {

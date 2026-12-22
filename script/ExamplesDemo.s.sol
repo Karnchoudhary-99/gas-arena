@@ -16,12 +16,13 @@ import {ReverseBitsNaive, ReverseBitsOptimized} from "../src/examples/ReverseBit
 import {LeadingZerosNaive, LeadingZerosOptimized} from "../src/examples/LeadingZeros.sol";
 import {DigitalRootNaive, DigitalRootOptimized} from "../src/examples/DigitalRoot.sol";
 import {ParityNaive, ParityOptimized} from "../src/examples/Parity.sol";
+import {PowerOfTwoNaive, PowerOfTwoOptimized} from "../src/examples/PowerOfTwo.sol";
 
 /// @notice The bundled challenges side by side, using the exact
 ///   vectors the deploy script seeds: naive vs golfed on SumArray,
 ///   PopCount, SortEight, Fibonacci, Square root, Power,
-///   Triangular, GCD, ReverseBits, LeadingZeros, DigitalRoot
-///   and Parity, with
+///   Triangular, GCD, ReverseBits, LeadingZeros, DigitalRoot,
+///   Parity and PowerOfTwo, with
 ///   percentage saved.
 ///   Simulation
 ///   only:
@@ -185,6 +186,19 @@ contract ExamplesDemo is Script {
             deadline,
             address(new ParityNaive()),
             address(new ParityOptimized())
+        );
+
+        (inputs, expected) = ExampleChallenges.powerOfTwoVectors();
+        _show(
+            arena,
+            "PowerOfTwo     ",
+            ExampleChallenges.POWER_OF_TWO_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.POWER_OF_TWO_GAS_CAP,
+            deadline,
+            address(new PowerOfTwoNaive()),
+            address(new PowerOfTwoOptimized())
         );
     }
 
