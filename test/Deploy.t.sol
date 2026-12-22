@@ -30,26 +30,16 @@ contract DeployTest is Test {
         assertEq(challenges, 10);
         assertEq(endsAt, block.timestamp + 14 days);
 
-        (, string memory sumTitle,,,,,,) = arena.getChallenge(ids[1]);
-        assertEq(sumTitle, "Sum the array");
-        (, string memory popTitle,,,,,,) = arena.getChallenge(ids[2]);
-        assertEq(popTitle, "Count the set bits");
-        (, string memory sortTitle,,,,,,) = arena.getChallenge(ids[3]);
-        assertEq(sortTitle, "Sort eight numbers");
-        (, string memory fibTitle,,,,,,) = arena.getChallenge(ids[4]);
-        assertEq(fibTitle, "Fibonacci, fast");
-        (, string memory sqrtTitle,,,,,,) = arena.getChallenge(ids[5]);
-        assertEq(sqrtTitle, "Square root, exactly");
-        (, string memory powerTitle,,,,,,) = arena.getChallenge(ids[6]);
-        assertEq(powerTitle, "Power, by squaring");
-        (, string memory triangularTitle,,,,,,) = arena.getChallenge(ids[7]);
-        assertEq(triangularTitle, "Triangular, closed form");
-        (, string memory gcdTitle,,,,,,) = arena.getChallenge(ids[8]);
-        assertEq(gcdTitle, "GCD, by remainder");
-        (, string memory reverseTitle,,,,,,) = arena.getChallenge(ids[9]);
-        assertEq(reverseTitle, "Reverse the bits");
-        (, string memory clzTitle,,,,,,) = arena.getChallenge(ids[10]);
-        assertEq(clzTitle, "Count the leading zeros");
+        assertEq(_title(arena, ids[1]), "Sum the array");
+        assertEq(_title(arena, ids[2]), "Count the set bits");
+        assertEq(_title(arena, ids[3]), "Sort eight numbers");
+        assertEq(_title(arena, ids[4]), "Fibonacci, fast");
+        assertEq(_title(arena, ids[5]), "Square root, exactly");
+        assertEq(_title(arena, ids[6]), "Power, by squaring");
+        assertEq(_title(arena, ids[7]), "Triangular, closed form");
+        assertEq(_title(arena, ids[8]), "GCD, by remainder");
+        assertEq(_title(arena, ids[9]), "Reverse the bits");
+        assertEq(_title(arena, ids[10]), "Count the leading zeros");
 
         // Seeded challenges are free entry, no prize pool.
         (uint256 entryFee, uint256 pool,,) = arena.getPrizeInfo(ids[1]);
@@ -142,5 +132,9 @@ contract DeployTest is Test {
         // A season shorter than its challenges can never settle.
         vm.expectRevert(abi.encodeWithSelector(Deploy.InvalidWindow.selector, 14, 7));
         deployer.deploy(true, 14, 7);
+    }
+
+    function _title(Arena arena, uint256 id) internal view returns (string memory title) {
+        (, title,,,,,,) = arena.getChallenge(id);
     }
 }
