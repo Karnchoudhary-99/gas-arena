@@ -15,6 +15,7 @@ import {GcdNaive, GcdOptimized} from "../src/examples/Gcd.sol";
 import {ReverseBitsNaive, ReverseBitsOptimized} from "../src/examples/ReverseBits.sol";
 import {LeadingZerosNaive, LeadingZerosOptimized} from "../src/examples/LeadingZeros.sol";
 import {DigitalRootNaive, DigitalRootOptimized} from "../src/examples/DigitalRoot.sol";
+import {ParityNaive, ParityOptimized} from "../src/examples/Parity.sol";
 
 contract ExamplesTest is Test {
     Arena internal arena;
@@ -40,6 +41,8 @@ contract ExamplesTest is Test {
     LeadingZerosOptimized internal clzOptimized;
     DigitalRootNaive internal rootNaive;
     DigitalRootOptimized internal rootOptimized;
+    ParityNaive internal parityNaive;
+    ParityOptimized internal parityOptimized;
 
     function setUp() public {
         arena = new Arena();
@@ -65,6 +68,8 @@ contract ExamplesTest is Test {
         clzOptimized = new LeadingZerosOptimized();
         rootNaive = new DigitalRootNaive();
         rootOptimized = new DigitalRootOptimized();
+        parityNaive = new ParityNaive();
+        parityOptimized = new ParityOptimized();
     }
 
     function test_popCountKnownValues() public view {
@@ -701,6 +706,58 @@ contract ExamplesTest is Test {
         return abi.decode(solution.solve(abi.encode(x)), (uint256));
     }
 
+    function test_parityKnownValues() public view {
+        // Even counts: zero, a pair, a full byte, the full word
+        // (256 set bits) and the alternating pattern (128).
+        assertEq(_parity(parityOptimized, 0), 0);
+        assertEq(_parity(parityNaive, 0), 0);
+        assertEq(_parity(parityOptimized, 3), 0);
+        assertEq(_parity(parityOptimized, 0xff), 0);
+        assertEq(_parity(parityOptimized, type(uint256).max), 0);
+        assertEq(_parity(parityNaive, type(uint256).max), 0);
+        assertEq(_parity(parityOptimized, 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa), 0);
+        // Odd counts: a single bit at each end of the word, and
+        // the irregular vector word.
+        assertEq(_parity(parityOptimized, 1), 1);
+        assertEq(_parity(parityOptimized, uint256(1) << 255), 1);
+        assertEq(_parity(parityNaive, uint256(1) << 255), 1);
+        assertEq(
+            _parity(parityOptimized, 0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdee),
+            ExampleChallenges.referenceParity(0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdee)
+        );
+    }
+
+    /// @notice The XOR fold is only trustworthy because this fuzz
+    ///   proves it against the bit loop and the count-modulo-two
+    ///   reference over the full 256-bit domain — a fold that
+    ///   dropped a shift would still answer most small inputs
+    ///   correctly and fail only where high bits matter.
+    function testFuzz_parityOptimizedMatchesNaiveAndReference(uint256 x) public view {
+        uint256 result = _parity(parityOptimized, x);
+        assertEq(result, _parity(parityNaive, x));
+        assertEq(result, ExampleChallenges.referenceParity(x));
+    }
+
+    /// @notice The defining properties over the full domain: the
+    ///   answer is a single bit, flipping any one bit of the
+    ///   input flips it, XORing two words XORs their parities,
+    ///   and mirroring the word changes nothing.
+    function testFuzz_parityPropertiesOverFullDomain(uint256 x, uint256 y, uint8 k) public view {
+        uint256 result = _parity(parityOptimized, x);
+        assertLe(result, 1);
+        assertEq(_parity(parityOptimized, x ^ (uint256(1) << k)), result ^ 1);
+        assertEq(_parity(parityOptimized, x ^ y), result ^ _parity(parityOptimized, y));
+        assertEq(_parity(parityOptimized, ExampleChallenges.referenceReverseBits(x)), result);
+    }
+
+    function _parity(ParityOptimized solution, uint256 x) internal view returns (uint256) {
+        return abi.decode(solution.solve(abi.encode(x)), (uint256));
+    }
+
+    function _parity(ParityNaive solution, uint256 x) internal view returns (uint256) {
+        return abi.decode(solution.solve(abi.encode(x)), (uint256));
+    }
+
     /// @notice The reverse-bits vectors scored in the arena
     ///   itself, in their own frame like the gcd vectors above.
     function test_reverseBitsVectorsScoreAndGolfWins() public {
@@ -769,5 +826,23 @@ contract ExamplesTest is Test {
         // full-width vectors cost it ~78 of each) while the
         // mod-nine form pays one remainder whatever the input.
         assertLt(golfScore * 2, naiveScore);
+    }
+
+    /// @notice The parity vectors scored in the arena itself, in
+    ///   their own frame like the digital-root vectors above.
+    function test_parityVectorsScoreAndGolfWins() public {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.parityVectors();
+        uint256 id = arena.createChallenge(
+            ExampleChallenges.PARITY_TITLE, inputs, expected, ExampleChallenges.PARITY_GAS_CAP, block.timestamp + 1 days
+        );
+        vm.prank(makeAddr("alice"));
+        uint256 naiveScore = arena.submit(id, address(parityNaive));
+        vm.prank(makeAddr("bob"));
+        uint256 golfScore = arena.submit(id, address(parityOptimized));
+        assertLt(golfScore, naiveScore);
+        // Parallel gap, not a constant factor: the loop pays 256
+        // iterations per vector while the fold pays eight shifts
+        // however wide the word is.
+        assertLt(golfScore * 5, naiveScore);
     }
 }

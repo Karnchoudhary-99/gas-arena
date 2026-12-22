@@ -15,6 +15,7 @@ import {GcdNaive, GcdOptimized} from "../src/examples/Gcd.sol";
 import {ReverseBitsNaive, ReverseBitsOptimized} from "../src/examples/ReverseBits.sol";
 import {LeadingZerosNaive, LeadingZerosOptimized} from "../src/examples/LeadingZeros.sol";
 import {DigitalRootNaive, DigitalRootOptimized} from "../src/examples/DigitalRoot.sol";
+import {ParityNaive, ParityOptimized} from "../src/examples/Parity.sol";
 
 /// @notice Gas benchmarks for the arena's own operations. A gas
 ///   golfing platform should know what its own transactions cost:
@@ -188,7 +189,7 @@ contract GasBenchmarksTest is Test {
         uint256 sqrtGolf = _scoreSqrt(address(new SqrtOptimized()));
         console.log("Square root naive/golf", sqrtNaive, sqrtGolf);
         // 128 binary-search steps per vector against Newton's
-        // handful: the naive total is the largest of the eleven.
+        // handful: the naive total is the largest of the twelve.
         assertLt(sqrtGolf * 10, sqrtNaive);
 
         uint256 powerNaive = _scorePower(address(new PowerNaive()));
@@ -203,7 +204,7 @@ contract GasBenchmarksTest is Test {
         console.log("Triangular naive/golf", triangularNaive, triangularGolf);
         // One addition per term (up to 1_000) against one
         // multiplication per vector: the widest ratio of the
-        // eleven, because the loop's cost is the input itself.
+        // twelve, because the loop's cost is the input itself.
         assertLt(triangularGolf * 20, triangularNaive);
 
         uint256 gcdNaive = _scoreGcd(address(new GcdNaive()));
@@ -235,6 +236,13 @@ contract GasBenchmarksTest is Test {
         // each on the full-width vectors) against one remainder:
         // the digit loop is the ritual, the modulo is the math.
         assertLt(rootGolf * 5, rootNaive);
+
+        uint256 parityNaive = _scoreParity(address(new ParityNaive()));
+        uint256 parityGolf = _scoreParity(address(new ParityOptimized()));
+        console.log("Parity naive/golf", parityNaive, parityGolf);
+        // 256 bit tests per vector against eight XOR folds:
+        // parity never needed the count, only its remainder.
+        assertLt(parityGolf * 10, parityNaive);
     }
 
     function _scoreSum(address solution) internal returns (uint256) {
@@ -352,6 +360,15 @@ contract GasBenchmarksTest is Test {
             expected,
             ExampleChallenges.DIGITAL_ROOT_GAS_CAP,
             block.timestamp + 1 days
+        );
+        vm.prank(alice);
+        return arena.submit(id, solution);
+    }
+
+    function _scoreParity(address solution) internal returns (uint256) {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.parityVectors();
+        uint256 id = arena.createChallenge(
+            ExampleChallenges.PARITY_TITLE, inputs, expected, ExampleChallenges.PARITY_GAS_CAP, block.timestamp + 1 days
         );
         vm.prank(alice);
         return arena.submit(id, solution);

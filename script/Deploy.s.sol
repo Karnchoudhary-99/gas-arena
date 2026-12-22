@@ -55,6 +55,7 @@ contract Deploy is Script {
             console.log("ReverseBits challenge id", ids[9]);
             console.log("LeadingZeros challenge id", ids[10]);
             console.log("DigitalRoot challenge id", ids[11]);
+            console.log("Parity challenge id", ids[12]);
         } else {
             console.log("seeded examples: none (SEED_EXAMPLES=false)");
         }
@@ -64,7 +65,7 @@ contract Deploy is Script {
     ///   tests can exercise exactly what run() sends on-chain.
     ///   `ids` is [season, SumArray, PopCount, SortEight, Fibonacci,
     ///   Square root, Power, Triangular, GCD, ReverseBits,
-    ///   LeadingZeros, DigitalRoot];
+    ///   LeadingZeros, DigitalRoot, Parity];
     ///   unseeded entries come back as type(uint256).max. An array
     ///   rather than ten
     ///   named returns:
@@ -78,7 +79,7 @@ contract Deploy is Script {
             revert InvalidWindow(challengeDays, seasonDays);
         }
         arena = new Arena();
-        ids = new uint256[](12);
+        ids = new uint256[](13);
         for (uint256 i = 0; i < ids.length; ++i) {
             ids[i] = NONE;
         }
@@ -220,6 +221,19 @@ contract Deploy is Script {
             "arithmetic",
             "algorithms"
         );
+
+        (inputs, expected) = ExampleChallenges.parityVectors();
+        ids[12] = _seed(
+            arena,
+            ids[0],
+            deadline,
+            ExampleChallenges.PARITY_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.PARITY_GAS_CAP,
+            "bit-tricks",
+            "algorithms"
+        );
     }
 
     /// @dev Create one seeded challenge, attach it to the season
@@ -247,7 +261,7 @@ contract Deploy is Script {
     ///   feed holds SumArray and SortEight, "arithmetic" holds
     ///   PopCount, Fibonacci, Square root, Power, Triangular,
     ///   GCD and DigitalRoot, "bit-tricks" holds PopCount,
-    ///   ReverseBits and LeadingZeros)
+    ///   ReverseBits, LeadingZeros and Parity)
     ///   from block
     ///   one.
     function _tags2(string memory a, string memory b) internal pure returns (string[] memory tags) {
