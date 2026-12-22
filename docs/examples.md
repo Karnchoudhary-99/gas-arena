@@ -1,6 +1,6 @@
 # Bundled example challenges
 
-Eleven challenges ship with the arena and are seeded into Season 1
+Twelve challenges ship with the arena and are seeded into Season 1
 by the deploy script (free entry, no prize pool). Each pairs a
 straightforward solution with a golfed one, and each teaches a
 different lesson — the scores below are the summed measured gas
@@ -24,6 +24,7 @@ forge script script/ExamplesDemo.s.sol
 | Reverse the bits | 8 | 182,304 | 10,776 | 94% | Divide and conquer: swap blocks, not bits |
 | Count the leading zeros | 8 | 221,386 | 12,629 | 94% | Binary search the word, don't scan it |
 | Digital root, by nines | 8 | 105,777 | 9,694 | 90% | The digit ritual is mod-nine arithmetic |
+| Parity, by folding | 8 | 181,434 | 8,976 | 95% | XOR-fold the word, never count |
 
 The canonical vectors live in `src/examples/ExampleChallenges.sol`
 and are shared by the deploy script, the demo and the tests, so
@@ -105,7 +106,7 @@ fuzzes it against the binary search over the whole uint256 range
 and checks the defining property r² ≤ x < (r+1)² in division
 form — the form that cannot overflow where (r+1)² itself would
 wrap. At 492,560 vs 23,198 gas it is the largest naive total of
-the eleven, and the lesson is convergence rate: an algorithm that
+the twelve, and the lesson is convergence rate: an algorithm that
 learns from the input's size beats one that searches blind.
 
 ## Power, by squaring
@@ -159,7 +160,7 @@ when the answer itself does not fit. The test suite fuzzes the
 closed form against the loop where the loop can reach, and
 against the defining recurrence T(n) − T(n − 1) = n over the
 full domain where it cannot. At 347,274 vs 10,558 gas (96%
-saved) it is the widest ratio of the eleven.
+saved) it is the widest ratio of the twelve.
 
 ## GCD, by remainder
 
@@ -276,3 +277,29 @@ nothing. At 105,777 vs 9,694 gas (90% saved) the lesson pairs
 with GCD: when a loop is secretly modular arithmetic, one
 remainder does the work of the whole procession.
 
+## Parity, by folding
+
+Input `abi.encode(uint256 x)`, output `abi.encode(parity(x))` — 1
+when x has an odd number of set bits, 0 when it has an even
+number, zero included. Vectors cover the even cases a reader can
+check by hand (0, the pair 3, a full byte, the full word with its
+256 set bits, the alternating pattern with 128), the odd cases at
+each end of the word (1 and the top bit alone), and an irregular
+word with an odd count. Expected outputs come from a reference
+that counts the set bits and takes the remainder modulo two,
+never hand-typed.
+
+The naive solution tests all 256 bit positions and flips its
+answer for each set bit. The golfed one notices that parity never
+needs the count itself: XOR is addition modulo two, so folding
+the word onto itself — top half onto bottom half, then quarters,
+then eighths — XORs every bit into the low position in eight
+shifts, with no masks, because the garbage above the low bit
+never feeds back into it. The test suite fuzzes the fold against
+the bit loop and the count reference over the full domain, and
+against the defining properties: a single-bit answer, flipping
+any one input bit flips it, XORing two words XORs their
+parities, and mirroring the word changes nothing. At 181,434 vs
+8,976 gas (95% saved) the lesson pairs with PopCount: when only
+the remainder of a count matters, do the arithmetic modulo two
+from the start instead of counting and discarding.
