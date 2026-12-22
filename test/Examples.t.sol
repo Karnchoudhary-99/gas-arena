@@ -1088,4 +1088,28 @@ contract ExamplesTest is Test {
         // however the word is filled.
         assertLt(golfScore * 3, naiveScore);
     }
+
+    /// @notice The trailing-zeros vectors scored in the arena
+    ///   itself, in their own frame like the byte-swap
+    ///   vectors above.
+    function test_trailingZerosVectorsScoreAndGolfWins() public {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.trailingZerosVectors();
+        uint256 id = arena.createChallenge(
+            ExampleChallenges.TRAILING_ZEROS_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.TRAILING_ZEROS_GAS_CAP,
+            block.timestamp + 1 days
+        );
+        vm.prank(makeAddr("alice"));
+        uint256 naiveScore = arena.submit(id, address(ctzNaive));
+        vm.prank(makeAddr("bob"));
+        uint256 golfScore = arena.submit(id, address(ctzOptimized));
+        assertLt(golfScore, naiveScore);
+        // Search gap: the scan pays one iteration per trailing
+        // zero — the vectors park set bits at heights 40 to
+        // 255 — while eight halving questions find the lowest
+        // set bit however high it sits.
+        assertLt(golfScore * 3, naiveScore);
+    }
 }
