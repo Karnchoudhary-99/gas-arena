@@ -53,6 +53,7 @@ contract Deploy is Script {
             console.log("Triangular challenge id", ids[7]);
             console.log("GCD challenge id", ids[8]);
             console.log("ReverseBits challenge id", ids[9]);
+            console.log("LeadingZeros challenge id", ids[10]);
         } else {
             console.log("seeded examples: none (SEED_EXAMPLES=false)");
         }
@@ -61,7 +62,8 @@ contract Deploy is Script {
     /// @notice The deployment itself, without broadcast handling, so
     ///   tests can exercise exactly what run() sends on-chain.
     ///   `ids` is [season, SumArray, PopCount, SortEight, Fibonacci,
-    ///   Square root, Power, Triangular, GCD, ReverseBits];
+    ///   Square root, Power, Triangular, GCD, ReverseBits,
+    ///   LeadingZeros];
     ///   unseeded entries come back as type(uint256).max. An array
     ///   rather than ten
     ///   named returns:
@@ -75,7 +77,7 @@ contract Deploy is Script {
             revert InvalidWindow(challengeDays, seasonDays);
         }
         arena = new Arena();
-        ids = new uint256[](10);
+        ids = new uint256[](11);
         for (uint256 i = 0; i < ids.length; ++i) {
             ids[i] = NONE;
         }
@@ -192,6 +194,18 @@ contract Deploy is Script {
             "bit-tricks",
             "algorithms"
         );
+        (inputs, expected) = ExampleChallenges.leadingZerosVectors();
+        ids[10] = _seed(
+            arena,
+            ids[0],
+            deadline,
+            ExampleChallenges.LEADING_ZEROS_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.LEADING_ZEROS_GAS_CAP,
+            "bit-tricks",
+            "algorithms"
+        );
     }
 
     /// @dev Create one seeded challenge, attach it to the season
@@ -218,7 +232,8 @@ contract Deploy is Script {
     ///   deployment demonstrates topic discovery (the "arrays"
     ///   feed holds SumArray and SortEight, "arithmetic" holds
     ///   PopCount, Fibonacci, Square root, Power, Triangular
-    ///   and GCD, "bit-tricks" holds PopCount and ReverseBits)
+    ///   and GCD, "bit-tricks" holds PopCount, ReverseBits and
+    ///   LeadingZeros)
     ///   from block
     ///   one.
     function _tags2(string memory a, string memory b) internal pure returns (string[] memory tags) {
