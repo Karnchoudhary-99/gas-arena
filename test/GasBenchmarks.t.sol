@@ -16,6 +16,7 @@ import {ReverseBitsNaive, ReverseBitsOptimized} from "../src/examples/ReverseBit
 import {LeadingZerosNaive, LeadingZerosOptimized} from "../src/examples/LeadingZeros.sol";
 import {DigitalRootNaive, DigitalRootOptimized} from "../src/examples/DigitalRoot.sol";
 import {ParityNaive, ParityOptimized} from "../src/examples/Parity.sol";
+import {PowerOfTwoNaive, PowerOfTwoOptimized} from "../src/examples/PowerOfTwo.sol";
 
 /// @notice Gas benchmarks for the arena's own operations. A gas
 ///   golfing platform should know what its own transactions cost:
@@ -243,6 +244,14 @@ contract GasBenchmarksTest is Test {
         // 256 bit tests per vector against eight XOR folds:
         // parity never needed the count, only its remainder.
         assertLt(parityGolf * 10, parityNaive);
+
+        uint256 pow2Naive = _scorePowerOfTwo(address(new PowerOfTwoNaive()));
+        uint256 pow2Golf = _scorePowerOfTwo(address(new PowerOfTwoOptimized()));
+        console.log("PowerOfTwo naive/golf", pow2Naive, pow2Golf);
+        // 256 counted bits per vector against one subtraction
+        // and one AND: the count was never needed, only whether
+        // a second set bit exists.
+        assertLt(pow2Golf * 10, pow2Naive);
     }
 
     function _scoreSum(address solution) internal returns (uint256) {
@@ -369,6 +378,19 @@ contract GasBenchmarksTest is Test {
         (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.parityVectors();
         uint256 id = arena.createChallenge(
             ExampleChallenges.PARITY_TITLE, inputs, expected, ExampleChallenges.PARITY_GAS_CAP, block.timestamp + 1 days
+        );
+        vm.prank(alice);
+        return arena.submit(id, solution);
+    }
+
+    function _scorePowerOfTwo(address solution) internal returns (uint256) {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.powerOfTwoVectors();
+        uint256 id = arena.createChallenge(
+            ExampleChallenges.POWER_OF_TWO_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.POWER_OF_TWO_GAS_CAP,
+            block.timestamp + 1 days
         );
         vm.prank(alice);
         return arena.submit(id, solution);
