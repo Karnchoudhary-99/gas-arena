@@ -906,4 +906,28 @@ contract ExamplesTest is Test {
         // however wide the word is.
         assertLt(golfScore * 5, naiveScore);
     }
+
+    /// @notice The power-of-two vectors scored in the arena
+    ///   itself, in their own frame like the parity vectors
+    ///   above.
+    function test_powerOfTwoVectorsScoreAndGolfWins() public {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.powerOfTwoVectors();
+        uint256 id = arena.createChallenge(
+            ExampleChallenges.POWER_OF_TWO_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.POWER_OF_TWO_GAS_CAP,
+            block.timestamp + 1 days
+        );
+        vm.prank(makeAddr("alice"));
+        uint256 naiveScore = arena.submit(id, address(pow2Naive));
+        vm.prank(makeAddr("bob"));
+        uint256 golfScore = arena.submit(id, address(pow2Optimized));
+        assertLt(golfScore, naiveScore);
+        // Counting gap, not a constant factor: the loop pays 256
+        // iterations per vector to learn a count the answer only
+        // compares against one, while clearing the lowest set
+        // bit pays one subtraction however wide the word is.
+        assertLt(golfScore * 5, naiveScore);
+    }
 }
