@@ -47,8 +47,9 @@ by construction (see [scoring.md](scoring.md)).
 | Triangular, closed form (8 vectors) | 347,274 | 10,558 | 96% |
 | GCD, by remainder (8 vectors) | 152,152 | 9,738 | 93% |
 | Reverse the bits (8 vectors) | 182,304 | 10,776 | 94% |
+| Count the leading zeros (8 vectors) | 221,386 | 12,629 | 94% |
 
-The nine golfing lessons differ on purpose: SumArray is about
+The ten golfing lessons differ on purpose: SumArray is about
 avoiding the memory copy (walk calldata directly), PopCount is
 about replacing a loop with parallel bit tricks (SWAR), SortEight
 is about fixed size enabling a branch-free sorting network (19
@@ -62,13 +63,16 @@ doubles the exponent already covered, so the cost tracks the
 exponent's bit length instead of the exponent, and Triangular
 is about the closed form: pairing terms turns an O(n)
 accumulation into one multiplication, the widest ratio of the
-nine because the loop's cost is the input itself, GCD is
+ten because the loop's cost is the input itself, GCD is
 about the strength of a step: the same Euclid algorithm pays
 per unit of quotient by subtraction and per bit by remainder,
 because one modulo does a whole run of subtractions at once,
-and ReverseBits is about divide and conquer on a whole word:
+ReverseBits is about divide and conquer on a whole word:
 eight masked block-swap stages mirror all 256 bits where the
-loop moves them one at a time.
+loop moves them one at a time, and LeadingZeros is about
+searching instead of scanning: eight halving comparisons find
+the highest set bit where the scan pays one iteration per
+leading zero — its loop count is the answer itself.
 See
 [examples.md](examples.md) for the full
 catalog.
