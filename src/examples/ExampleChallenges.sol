@@ -21,6 +21,7 @@ library ExampleChallenges {
     string internal constant REVERSE_BITS_TITLE = "Reverse the bits";
     string internal constant LEADING_ZEROS_TITLE = "Count the leading zeros";
     string internal constant DIGITAL_ROOT_TITLE = "Digital root, by nines";
+    string internal constant PARITY_TITLE = "Parity, by folding";
 
     /// @dev Per-vector caps: generous for the naive solutions (the
     ///   64-element sum, the 256-iteration bit loop, the 370-step
@@ -28,7 +29,8 @@ library ExampleChallenges {
     ///   500-multiplication power loop, the 1_000-term triangular
     ///   accumulation, the 1_000-subtraction gcd, the 256-step
     ///   bit-reversal loop, the 256-step leading-zero scan, the 78-digit first pass of
-    ///   the digital-root sum), tight
+    ///   the digital-root sum, the 256-iteration parity bit
+    ///   loop), tight
     ///   enough that an accidental quadratic still fails.
     uint256 internal constant SUM_GAS_CAP = 200_000;
     uint256 internal constant POPCOUNT_GAS_CAP = 100_000;
@@ -41,6 +43,7 @@ library ExampleChallenges {
     uint256 internal constant REVERSE_BITS_GAS_CAP = 100_000;
     uint256 internal constant LEADING_ZEROS_GAS_CAP = 100_000;
     uint256 internal constant DIGITAL_ROOT_GAS_CAP = 100_000;
+    uint256 internal constant PARITY_GAS_CAP = 100_000;
 
     /// @notice SumArray vectors: a small array, a 64-element array
     ///   (where the calldata walk pulls away), and the empty array
@@ -404,6 +407,42 @@ library ExampleChallenges {
             x = sum;
         }
         return x;
+    }
+
+    /// @notice Parity vectors: the even cases a reader can check
+    ///   by hand (0, the pair 3, a full byte, the full word with
+    ///   its 256 set bits, the alternating pattern with 128), the
+    ///   odd cases at each end of the word (1 and the top bit
+    ///   alone), and an irregular word with an odd count.
+    ///   Expected outputs come from the reference below, never
+    ///   hand-typed.
+    function parityVectors() internal pure returns (bytes[] memory inputs, bytes32[] memory expected) {
+        uint256[8] memory values = [
+            uint256(0),
+            uint256(1),
+            uint256(3),
+            uint256(0xff),
+            type(uint256).max,
+            uint256(1) << 255,
+            0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,
+            0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdee
+        ];
+        inputs = new bytes[](values.length);
+        expected = new bytes32[](values.length);
+        for (uint256 i = 0; i < values.length; ++i) {
+            inputs[i] = abi.encode(values[i]);
+            expected[i] = _hash(referenceParity(values[i]));
+        }
+    }
+
+    /// @notice The definition itself, used to derive expected
+    ///   outputs: count the set bits with the boring reference
+    ///   loop above and take the remainder modulo two. Neither
+    ///   bundled solution counts — the naive one flips, the
+    ///   golfed one folds — so a shared bug cannot make a wrong
+    ///   answer look expected.
+    function referenceParity(uint256 x) internal pure returns (uint256) {
+        return referencePopCount(x) % 2;
     }
 
     function _hash(uint256 result) private pure returns (bytes32) {
