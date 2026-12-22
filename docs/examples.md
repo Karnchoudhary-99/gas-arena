@@ -1,6 +1,6 @@
 # Bundled example challenges
 
-Ten challenges ship with the arena and are seeded into Season 1
+Eleven challenges ship with the arena and are seeded into Season 1
 by the deploy script (free entry, no prize pool). Each pairs a
 straightforward solution with a golfed one, and each teaches a
 different lesson — the scores below are the summed measured gas
@@ -23,6 +23,7 @@ forge script script/ExamplesDemo.s.sol
 | GCD, by remainder | 8 | 152,152 | 9,738 | 93% | One modulo replaces a run of subtractions |
 | Reverse the bits | 8 | 182,304 | 10,776 | 94% | Divide and conquer: swap blocks, not bits |
 | Count the leading zeros | 8 | 221,386 | 12,629 | 94% | Binary search the word, don't scan it |
+| Digital root, by nines | 8 | 105,777 | 9,694 | 90% | The digit ritual is mod-nine arithmetic |
 
 The canonical vectors live in `src/examples/ExampleChallenges.sol`
 and are shared by the deploy script, the demo and the tests, so
@@ -104,7 +105,7 @@ fuzzes it against the binary search over the whole uint256 range
 and checks the defining property r² ≤ x < (r+1)² in division
 form — the form that cannot overflow where (r+1)² itself would
 wrap. At 492,560 vs 23,198 gas it is the largest naive total of
-the ten, and the lesson is convergence rate: an algorithm that
+the eleven, and the lesson is convergence rate: an algorithm that
 learns from the input's size beats one that searches blind.
 
 ## Power, by squaring
@@ -158,7 +159,7 @@ when the answer itself does not fit. The test suite fuzzes the
 closed form against the loop where the loop can reach, and
 against the defining recurrence T(n) − T(n − 1) = n over the
 full domain where it cannot. At 347,274 vs 10,558 gas (96%
-saved) it is the widest ratio of the ten.
+saved) it is the widest ratio of the eleven.
 
 ## GCD, by remainder
 
@@ -247,3 +248,31 @@ counts exactly 255 − k. At 221,386 vs 12,629 gas (94% saved) the
 lesson is that searching a word beats scanning it — the same
 halving idea the square-root challenge's naive form loses with,
 here on the winning side.
+
+## Digital root, by nines
+
+Input `abi.encode(uint256 x)`, output `abi.encode(root(x))` — sum
+the decimal digits, then sum the digits of that sum, until one
+digit remains, so 12345 -> 15 -> 6, every multiple of nine lands
+on 9, and 0 alone roots to 0. Vectors cover the two special
+cases, the textbook chain, then full-width inputs where the
+digit loop pays for all 78 digits: the largest power of ten that
+fits (root 1), one below it (77 nines, root 9), two irregular
+words, and the top of the range. Expected outputs come from a
+reference that performs the digit sum itself, never hand-typed.
+
+The naive solution performs the ritual the definition describes:
+a division and a remainder for every decimal digit, 78 of each
+on a full-width input, and division is among the pricier
+arithmetic the EVM sells. The golfed one notices that 10 is 1
+modulo 9, so a number and the sum of its digits leave the same
+remainder on division by nine — the whole repeated sum collapses
+to `1 + (x - 1) % 9`, with zero as the one special case. The
+test suite fuzzes the shortcut against the digit loop and the
+definitional reference over the full domain, and against the
+defining properties: a single digit, zero only for zero,
+congruent to the input modulo nine, and rooting a root changes
+nothing. At 105,777 vs 9,694 gas (90% saved) the lesson pairs
+with GCD: when a loop is secretly modular arithmetic, one
+remainder does the work of the whole procession.
+
