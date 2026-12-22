@@ -19,13 +19,14 @@ library ExampleChallenges {
     string internal constant TRIANGULAR_TITLE = "Triangular, closed form";
     string internal constant GCD_TITLE = "GCD, by remainder";
     string internal constant REVERSE_BITS_TITLE = "Reverse the bits";
+    string internal constant LEADING_ZEROS_TITLE = "Count the leading zeros";
 
     /// @dev Per-vector caps: generous for the naive solutions (the
     ///   64-element sum, the 256-iteration bit loop, the 370-step
     ///   Fibonacci recurrence, the 128-step binary search, the
     ///   500-multiplication power loop, the 1_000-term triangular
     ///   accumulation, the 1_000-subtraction gcd, the 256-step
-    ///   bit-reversal loop), tight
+    ///   bit-reversal loop, the 256-step leading-zero scan), tight
     ///   enough that an accidental quadratic still fails.
     uint256 internal constant SUM_GAS_CAP = 200_000;
     uint256 internal constant POPCOUNT_GAS_CAP = 100_000;
@@ -36,6 +37,7 @@ library ExampleChallenges {
     uint256 internal constant TRIANGULAR_GAS_CAP = 200_000;
     uint256 internal constant GCD_GAS_CAP = 200_000;
     uint256 internal constant REVERSE_BITS_GAS_CAP = 100_000;
+    uint256 internal constant LEADING_ZEROS_GAS_CAP = 100_000;
 
     /// @notice SumArray vectors: a small array, a 64-element array
     ///   (where the calldata walk pulls away), and the empty array
@@ -313,6 +315,48 @@ library ExampleChallenges {
                 result |= uint256(1) << (255 - i);
             }
         }
+    }
+
+    /// @notice Leading-zeros vectors: the convention case (0 has
+    ///   256 leading zeros), the smallest inputs where the scan
+    ///   pays full price (1 and 2), a byte boundary pair (255 and
+    ///   256, where the count steps 248 to 247), the half-word
+    ///   boundary, and the top-bit cases that answer 0 at once.
+    ///   Expected outputs come from the reference below, never
+    ///   hand-typed.
+    function leadingZerosVectors() internal pure returns (bytes[] memory inputs, bytes32[] memory expected) {
+        uint256[8] memory values = [
+            uint256(0),
+            uint256(1),
+            uint256(2),
+            uint256(255),
+            uint256(256),
+            (uint256(1) << 128) - 1,
+            uint256(1) << 255,
+            type(uint256).max
+        ];
+        inputs = new bytes[](values.length);
+        expected = new bytes32[](values.length);
+        for (uint256 i = 0; i < values.length; ++i) {
+            inputs[i] = abi.encode(values[i]);
+            expected[i] = _hash(referenceLeadingZeros(values[i]));
+        }
+    }
+
+    /// @notice Deliberately boring definition used to derive
+    ///   expected outputs: 256 minus the bit length, found by
+    ///   shifting the value down until nothing is left.
+    ///   Independent of both bundled solutions on purpose — the
+    ///   naive one scans from the top, the golfed one binary
+    ///   searches, this one measures from the bottom — so a
+    ///   shared bug cannot make a wrong answer look expected.
+    function referenceLeadingZeros(uint256 x) internal pure returns (uint256) {
+        uint256 bitLength = 0;
+        while (x != 0) {
+            ++bitLength;
+            x >>= 1;
+        }
+        return 256 - bitLength;
     }
 
     function _hash(uint256 result) private pure returns (bytes32) {
