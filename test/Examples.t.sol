@@ -17,6 +17,7 @@ import {LeadingZerosNaive, LeadingZerosOptimized} from "../src/examples/LeadingZ
 import {DigitalRootNaive, DigitalRootOptimized} from "../src/examples/DigitalRoot.sol";
 import {ParityNaive, ParityOptimized} from "../src/examples/Parity.sol";
 import {PowerOfTwoNaive, PowerOfTwoOptimized} from "../src/examples/PowerOfTwo.sol";
+import {ByteSwapNaive, ByteSwapOptimized} from "../src/examples/ByteSwap.sol";
 
 contract ExamplesTest is Test {
     Arena internal arena;
@@ -46,6 +47,8 @@ contract ExamplesTest is Test {
     ParityOptimized internal parityOptimized;
     PowerOfTwoNaive internal pow2Naive;
     PowerOfTwoOptimized internal pow2Optimized;
+    ByteSwapNaive internal swapNaive;
+    ByteSwapOptimized internal swapOptimized;
 
     function setUp() public {
         arena = new Arena();
@@ -75,6 +78,8 @@ contract ExamplesTest is Test {
         parityOptimized = new ParityOptimized();
         pow2Naive = new PowerOfTwoNaive();
         pow2Optimized = new PowerOfTwoOptimized();
+        swapNaive = new ByteSwapNaive();
+        swapOptimized = new ByteSwapOptimized();
     }
 
     function test_popCountKnownValues() public view {
@@ -816,6 +821,63 @@ contract ExamplesTest is Test {
     }
 
     function _pow2(PowerOfTwoNaive solution, uint256 x) internal view returns (uint256) {
+        return abi.decode(solution.solve(abi.encode(x)), (uint256));
+    }
+
+    function test_byteSwapKnownValues() public view {
+        // Fixed points: zero and the full word mirror to
+        // themselves.
+        assertEq(_swap(swapOptimized, 0), 0);
+        assertEq(_swap(swapOptimized, type(uint256).max), type(uint256).max);
+        // Single bytes at each end of the word swap ends.
+        assertEq(_swap(swapOptimized, 1), uint256(1) << 248);
+        assertEq(_swap(swapOptimized, uint256(1) << 248), 1);
+        assertEq(_swap(swapNaive, 0xff), uint256(0xff) << 248);
+        // Counting bytes 1..32 from the top reverses to 32..1.
+        assertEq(
+            _swap(swapOptimized, 0x0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20),
+            0x201f1e1d1c1b1a191817161514131211100f0e0d0c0b0a090807060504030201
+        );
+        // The alternating byte pattern flips phase.
+        assertEq(
+            _swap(swapOptimized, 0x00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff),
+            0xff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00
+        );
+    }
+
+    /// @notice The swap network is only trustworthy because
+    ///   this fuzz proves it against the per-byte placement
+    ///   loop and the append reference over the full 256-bit
+    ///   domain — one wrong mask bit would move a single byte
+    ///   to the wrong index and no small-input test would
+    ///   notice.
+    function testFuzz_byteSwapOptimizedMatchesNaiveAndReference(uint256 x) public view {
+        uint256 result = _swap(swapOptimized, x);
+        assertEq(result, _swap(swapNaive, x));
+        assertEq(result, ExampleChallenges.referenceByteSwap(x));
+    }
+
+    /// @notice The defining properties over the full domain:
+    ///   swapping twice returns the original word; the set-bit
+    ///   count is preserved; the byte at index k lands at index
+    ///   31 - k; a lone byte moves to its mirrored index; and
+    ///   the swap distributes over XOR, because it only moves
+    ///   bytes and never mixes them.
+    function testFuzz_byteSwapPropertiesOverFullDomain(uint256 x, uint256 y, uint8 k, uint8 b) public view {
+        uint256 result = _swap(swapOptimized, x);
+        assertEq(_swap(swapOptimized, result), x);
+        assertEq(ExampleChallenges.referencePopCount(result), ExampleChallenges.referencePopCount(x));
+        uint256 index = k % 32;
+        assertEq((result >> ((31 - index) * 8)) & 0xff, (x >> (index * 8)) & 0xff);
+        assertEq(_swap(swapOptimized, uint256(b) << (index * 8)), uint256(b) << ((31 - index) * 8));
+        assertEq(_swap(swapOptimized, x ^ y), result ^ _swap(swapOptimized, y));
+    }
+
+    function _swap(ByteSwapOptimized solution, uint256 x) internal view returns (uint256) {
+        return abi.decode(solution.solve(abi.encode(x)), (uint256));
+    }
+
+    function _swap(ByteSwapNaive solution, uint256 x) internal view returns (uint256) {
         return abi.decode(solution.solve(abi.encode(x)), (uint256));
     }
 
