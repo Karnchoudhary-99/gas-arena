@@ -18,6 +18,7 @@ import {DigitalRootNaive, DigitalRootOptimized} from "../src/examples/DigitalRoo
 import {ParityNaive, ParityOptimized} from "../src/examples/Parity.sol";
 import {PowerOfTwoNaive, PowerOfTwoOptimized} from "../src/examples/PowerOfTwo.sol";
 import {ByteSwapNaive, ByteSwapOptimized} from "../src/examples/ByteSwap.sol";
+import {TrailingZerosNaive, TrailingZerosOptimized} from "../src/examples/TrailingZeros.sol";
 
 /// @notice Gas benchmarks for the arena's own operations. A gas
 ///   golfing platform should know what its own transactions cost:
@@ -261,6 +262,15 @@ contract GasBenchmarksTest is Test {
         // five masked swap steps: reversal is a permutation,
         // and permutations compose by halves.
         assertLt(swapGolf * 5, swapNaive);
+
+        uint256 ctzNaive = _scoreTrailingZeros(address(new TrailingZerosNaive()));
+        uint256 ctzGolf = _scoreTrailingZeros(address(new TrailingZerosOptimized()));
+        console.log("TrailingZeros naive/golf", ctzNaive, ctzGolf);
+        // One scan iteration per trailing zero — the vectors
+        // park set bits up to height 255 — against eight
+        // halving questions: finding the lowest set bit is a
+        // search, and search halves the word.
+        assertLt(ctzGolf * 4, ctzNaive);
     }
 
     function _scoreSum(address solution) internal returns (uint256) {
@@ -412,6 +422,19 @@ contract GasBenchmarksTest is Test {
             inputs,
             expected,
             ExampleChallenges.BYTE_SWAP_GAS_CAP,
+            block.timestamp + 1 days
+        );
+        vm.prank(alice);
+        return arena.submit(id, solution);
+    }
+
+    function _scoreTrailingZeros(address solution) internal returns (uint256) {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.trailingZerosVectors();
+        uint256 id = arena.createChallenge(
+            ExampleChallenges.TRAILING_ZEROS_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.TRAILING_ZEROS_GAS_CAP,
             block.timestamp + 1 days
         );
         vm.prank(alice);
