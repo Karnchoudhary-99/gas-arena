@@ -16,6 +16,7 @@ import {ReverseBitsNaive, ReverseBitsOptimized} from "../src/examples/ReverseBit
 import {LeadingZerosNaive, LeadingZerosOptimized} from "../src/examples/LeadingZeros.sol";
 import {DigitalRootNaive, DigitalRootOptimized} from "../src/examples/DigitalRoot.sol";
 import {ParityNaive, ParityOptimized} from "../src/examples/Parity.sol";
+import {PowerOfTwoNaive, PowerOfTwoOptimized} from "../src/examples/PowerOfTwo.sol";
 
 contract ExamplesTest is Test {
     Arena internal arena;
@@ -43,6 +44,8 @@ contract ExamplesTest is Test {
     DigitalRootOptimized internal rootOptimized;
     ParityNaive internal parityNaive;
     ParityOptimized internal parityOptimized;
+    PowerOfTwoNaive internal pow2Naive;
+    PowerOfTwoOptimized internal pow2Optimized;
 
     function setUp() public {
         arena = new Arena();
@@ -70,6 +73,8 @@ contract ExamplesTest is Test {
         rootOptimized = new DigitalRootOptimized();
         parityNaive = new ParityNaive();
         parityOptimized = new ParityOptimized();
+        pow2Naive = new PowerOfTwoNaive();
+        pow2Optimized = new PowerOfTwoOptimized();
     }
 
     function test_popCountKnownValues() public view {
@@ -755,6 +760,62 @@ contract ExamplesTest is Test {
     }
 
     function _parity(ParityNaive solution, uint256 x) internal view returns (uint256) {
+        return abi.decode(solution.solve(abi.encode(x)), (uint256));
+    }
+
+    function test_powerOfTwoKnownValues() public view {
+        // Zero is not a power of two — the case the golfed form
+        // must special-case, since 0 & (0 - 1) is also zero.
+        assertEq(_pow2(pow2Optimized, 0), 0);
+        assertEq(_pow2(pow2Naive, 0), 0);
+        // Single bits at each end of the word and in the middle.
+        assertEq(_pow2(pow2Optimized, 1), 1);
+        assertEq(_pow2(pow2Optimized, uint256(1) << 128), 1);
+        assertEq(_pow2(pow2Optimized, uint256(1) << 255), 1);
+        assertEq(_pow2(pow2Naive, uint256(1) << 255), 1);
+        // Near misses: one above a power, a full byte, the
+        // full word.
+        assertEq(_pow2(pow2Optimized, 3), 0);
+        assertEq(_pow2(pow2Optimized, (uint256(1) << 128) + 1), 0);
+        assertEq(_pow2(pow2Optimized, 0xff), 0);
+        assertEq(_pow2(pow2Optimized, type(uint256).max), 0);
+    }
+
+    /// @notice The clear-lowest-bit form is only trustworthy
+    ///   because this fuzz proves it against the bit count and
+    ///   the halving reference over the full 256-bit domain —
+    ///   dropping the zero check would pass every input except
+    ///   zero itself, and no small-input test would notice a
+    ///   second set bit hiding at the top of the word.
+    function testFuzz_powerOfTwoOptimizedMatchesNaiveAndReference(uint256 x) public view {
+        uint256 result = _pow2(pow2Optimized, x);
+        assertEq(result, _pow2(pow2Naive, x));
+        assertEq(result, ExampleChallenges.referencePowerOfTwo(x));
+    }
+
+    /// @notice The defining properties over the full domain: the
+    ///   answer is a single bit; every single-bit word answers
+    ///   one and adding any second bit answers zero; doubling a
+    ///   power of two (below the top bit) stays a power of two;
+    ///   and the answer agrees with the popcount being one.
+    function testFuzz_powerOfTwoPropertiesOverFullDomain(uint256 x, uint8 k, uint8 j) public view {
+        uint256 result = _pow2(pow2Optimized, x);
+        assertLe(result, 1);
+        assertEq(_pow2(pow2Optimized, uint256(1) << k), 1);
+        if (j != k) {
+            assertEq(_pow2(pow2Optimized, (uint256(1) << k) | (uint256(1) << j)), 0);
+        }
+        if (result == 1 && x < uint256(1) << 255) {
+            assertEq(_pow2(pow2Optimized, x * 2), 1);
+        }
+        assertEq(result, ExampleChallenges.referencePopCount(x) == 1 ? 1 : 0);
+    }
+
+    function _pow2(PowerOfTwoOptimized solution, uint256 x) internal view returns (uint256) {
+        return abi.decode(solution.solve(abi.encode(x)), (uint256));
+    }
+
+    function _pow2(PowerOfTwoNaive solution, uint256 x) internal view returns (uint256) {
         return abi.decode(solution.solve(abi.encode(x)), (uint256));
     }
 
