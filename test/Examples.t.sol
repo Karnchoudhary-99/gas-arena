@@ -13,6 +13,7 @@ import {PowerNaive, PowerOptimized} from "../src/examples/Power.sol";
 import {TriangularNaive, TriangularOptimized} from "../src/examples/Triangular.sol";
 import {GcdNaive, GcdOptimized} from "../src/examples/Gcd.sol";
 import {ReverseBitsNaive, ReverseBitsOptimized} from "../src/examples/ReverseBits.sol";
+import {LeadingZerosNaive, LeadingZerosOptimized} from "../src/examples/LeadingZeros.sol";
 
 contract ExamplesTest is Test {
     Arena internal arena;
@@ -34,6 +35,8 @@ contract ExamplesTest is Test {
     GcdOptimized internal gcdOptimized;
     ReverseBitsNaive internal reverseNaive;
     ReverseBitsOptimized internal reverseOptimized;
+    LeadingZerosNaive internal clzNaive;
+    LeadingZerosOptimized internal clzOptimized;
 
     function setUp() public {
         arena = new Arena();
@@ -55,6 +58,8 @@ contract ExamplesTest is Test {
         gcdOptimized = new GcdOptimized();
         reverseNaive = new ReverseBitsNaive();
         reverseOptimized = new ReverseBitsOptimized();
+        clzNaive = new LeadingZerosNaive();
+        clzOptimized = new LeadingZerosOptimized();
     }
 
     function test_popCountKnownValues() public view {
@@ -585,6 +590,59 @@ contract ExamplesTest is Test {
         return abi.decode(solution.solve(abi.encode(x)), (uint256));
     }
 
+    function test_leadingZerosKnownValues() public view {
+        // The convention case: the whole word is leading zeros.
+        assertEq(_clz(clzOptimized, 0), 256);
+        assertEq(_clz(clzNaive, 0), 256);
+        // Small inputs carry almost a full word of zeros.
+        assertEq(_clz(clzOptimized, 1), 255);
+        assertEq(_clz(clzOptimized, 2), 254);
+        assertEq(_clz(clzOptimized, 3), 254);
+        // The byte boundary: 255 fills one byte, 256 needs two.
+        assertEq(_clz(clzOptimized, 255), 248);
+        assertEq(_clz(clzOptimized, 256), 247);
+        assertEq(_clz(clzNaive, 256), 247);
+        // The half-word boundary and the top-bit cases.
+        assertEq(_clz(clzOptimized, (uint256(1) << 128) - 1), 128);
+        assertEq(_clz(clzOptimized, uint256(1) << 128), 127);
+        assertEq(_clz(clzOptimized, uint256(1) << 255), 0);
+        assertEq(_clz(clzOptimized, type(uint256).max), 0);
+    }
+
+    /// @notice The eight halving questions are only trustworthy
+    ///   because this fuzz proves them against the bit scan and
+    ///   the independent bit-length reference over the full
+    ///   256-bit domain — a wrong threshold breaks some input
+    ///   here even when the hand-checked vectors pass.
+    function testFuzz_leadingZerosOptimizedMatchesNaiveAndReference(uint256 x) public view {
+        uint256 result = _clz(clzOptimized, x);
+        assertEq(result, _clz(clzNaive, x));
+        assertEq(result, ExampleChallenges.referenceLeadingZeros(x));
+    }
+
+    /// @notice The defining properties over the full domain: the
+    ///   count never exceeds 256, shifting a non-zero word up by
+    ///   its count puts the highest set bit at the very top, and
+    ///   every single-bit word 2^k counts exactly 255 - k — any
+    ///   stage that miscounts a block breaks one of these.
+    function testFuzz_leadingZerosPropertiesOverFullDomain(uint256 x, uint8 k) public view {
+        uint256 result = _clz(clzOptimized, x);
+        assertLe(result, 256);
+        if (x != 0) {
+            assertEq((x << result) >> 255, 1);
+            assertEq(_clz(clzOptimized, x >> 1), result + 1);
+        }
+        assertEq(_clz(clzOptimized, uint256(1) << k), 255 - uint256(k));
+    }
+
+    function _clz(LeadingZerosOptimized solution, uint256 x) internal view returns (uint256) {
+        return abi.decode(solution.solve(abi.encode(x)), (uint256));
+    }
+
+    function _clz(LeadingZerosNaive solution, uint256 x) internal view returns (uint256) {
+        return abi.decode(solution.solve(abi.encode(x)), (uint256));
+    }
+
     /// @notice The reverse-bits vectors scored in the arena
     ///   itself, in their own frame like the gcd vectors above.
     function test_reverseBitsVectorsScoreAndGolfWins() public {
@@ -604,6 +662,30 @@ contract ExamplesTest is Test {
         // Parallel gap, not a constant factor: the loop pays 256
         // iterations per vector while the swaps pay eight stages
         // however wide the word is.
+        assertLt(golfScore * 5, naiveScore);
+    }
+
+    /// @notice The leading-zeros vectors scored in the arena
+    ///   itself, in their own frame like the reverse-bits
+    ///   vectors above.
+    function test_leadingZerosVectorsScoreAndGolfWins() public {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.leadingZerosVectors();
+        uint256 id = arena.createChallenge(
+            ExampleChallenges.LEADING_ZEROS_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.LEADING_ZEROS_GAS_CAP,
+            block.timestamp + 1 days
+        );
+        vm.prank(makeAddr("alice"));
+        uint256 naiveScore = arena.submit(id, address(clzNaive));
+        vm.prank(makeAddr("bob"));
+        uint256 golfScore = arena.submit(id, address(clzOptimized));
+        assertLt(golfScore, naiveScore);
+        // Search gap, not a constant factor: the scan pays one
+        // iteration per leading zero (the small vectors cost it
+        // ~250 each) while the binary search pays eight
+        // comparisons whatever the input.
         assertLt(golfScore * 5, naiveScore);
     }
 }

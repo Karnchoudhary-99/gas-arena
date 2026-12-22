@@ -41,11 +41,11 @@ state itself, so nobody has to trust a scoreboard server.
       re-scored permissionlessly — overfitters are disqualified,
       a withheld reveal voids the challenge with refunds
 - [x] Deploy + demo scripts: `script/Deploy.s.sol` deploys the
-      arena and seeds Season 1 with the nine example
+      arena and seeds Season 1 with the ten example
       challenges (SumArray, PopCount — naive bit loop vs SWAR,
       95% saved — SortEight, bubble sort vs a 19-comparator
       sorting network, 79% saved, Fibonacci, Square root, Power,
-      Triangular, GCD and ReverseBits);
+      Triangular, GCD, ReverseBits and LeadingZeros);
       anvil walkthrough and testnet steps in
       [docs/deploy.md](docs/deploy.md), demos simulated in CI
 - [x] Challenge cancellation: creator may cancel before anyone
@@ -146,6 +146,13 @@ state itself, so nobody has to trust a scoreboard server.
       against the loop, an independent bit-placement reference,
       and the involution/popcount/XOR properties over the full
       domain) seeded into Season 1
+- [x] Tenth example challenge (LeadingZeros: top-down bit scan
+      whose loop count is the answer itself vs eight halving
+      comparisons, 94% saved over eight vectors from the clz(0) =
+      256 convention case to the top-bit words, proven against
+      the scan, an independent bit-length reference, and the
+      shift-to-the-top property over the full domain) seeded
+      into Season 1
 - [ ] Self-review checklist + public flip
 
 ## How scoring works
