@@ -17,6 +17,7 @@ import {LeadingZerosNaive, LeadingZerosOptimized} from "../src/examples/LeadingZ
 import {DigitalRootNaive, DigitalRootOptimized} from "../src/examples/DigitalRoot.sol";
 import {ParityNaive, ParityOptimized} from "../src/examples/Parity.sol";
 import {PowerOfTwoNaive, PowerOfTwoOptimized} from "../src/examples/PowerOfTwo.sol";
+import {ByteSwapNaive, ByteSwapOptimized} from "../src/examples/ByteSwap.sol";
 
 /// @notice Gas benchmarks for the arena's own operations. A gas
 ///   golfing platform should know what its own transactions cost:
@@ -252,6 +253,14 @@ contract GasBenchmarksTest is Test {
         // and one AND: the count was never needed, only whether
         // a second set bit exists.
         assertLt(pow2Golf * 10, pow2Naive);
+
+        uint256 swapNaive = _scoreByteSwap(address(new ByteSwapNaive()));
+        uint256 swapGolf = _scoreByteSwap(address(new ByteSwapOptimized()));
+        console.log("ByteSwap naive/golf", swapNaive, swapGolf);
+        // Thirty-two per-byte placements per vector against
+        // five masked swap steps: reversal is a permutation,
+        // and permutations compose by halves.
+        assertLt(swapGolf * 5, swapNaive);
     }
 
     function _scoreSum(address solution) internal returns (uint256) {
@@ -390,6 +399,19 @@ contract GasBenchmarksTest is Test {
             inputs,
             expected,
             ExampleChallenges.POWER_OF_TWO_GAS_CAP,
+            block.timestamp + 1 days
+        );
+        vm.prank(alice);
+        return arena.submit(id, solution);
+    }
+
+    function _scoreByteSwap(address solution) internal returns (uint256) {
+        (bytes[] memory inputs, bytes32[] memory expected) = ExampleChallenges.byteSwapVectors();
+        uint256 id = arena.createChallenge(
+            ExampleChallenges.BYTE_SWAP_TITLE,
+            inputs,
+            expected,
+            ExampleChallenges.BYTE_SWAP_GAS_CAP,
             block.timestamp + 1 days
         );
         vm.prank(alice);
