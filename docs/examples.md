@@ -1,6 +1,6 @@
 # Bundled example challenges
 
-Nine challenges ship with the arena and are seeded into Season 1
+Ten challenges ship with the arena and are seeded into Season 1
 by the deploy script (free entry, no prize pool). Each pairs a
 straightforward solution with a golfed one, and each teaches a
 different lesson — the scores below are the summed measured gas
@@ -22,6 +22,7 @@ forge script script/ExamplesDemo.s.sol
 | Triangular, closed form | 8 | 347,274 | 10,558 | 96% | Closed form: pairing terms removes the loop |
 | GCD, by remainder | 8 | 152,152 | 9,738 | 93% | One modulo replaces a run of subtractions |
 | Reverse the bits | 8 | 182,304 | 10,776 | 94% | Divide and conquer: swap blocks, not bits |
+| Count the leading zeros | 8 | 221,386 | 12,629 | 94% | Binary search the word, don't scan it |
 
 The canonical vectors live in `src/examples/ExampleChallenges.sol`
 and are shared by the deploy script, the demo and the tests, so
@@ -103,7 +104,7 @@ fuzzes it against the binary search over the whole uint256 range
 and checks the defining property r² ≤ x < (r+1)² in division
 form — the form that cannot overflow where (r+1)² itself would
 wrap. At 492,560 vs 23,198 gas it is the largest naive total of
-the nine, and the lesson is convergence rate: an algorithm that
+the ten, and the lesson is convergence rate: an algorithm that
 learns from the input's size beats one that searches blind.
 
 ## Power, by squaring
@@ -157,7 +158,7 @@ when the answer itself does not fit. The test suite fuzzes the
 closed form against the loop where the loop can reach, and
 against the defining recurrence T(n) − T(n − 1) = n over the
 full domain where it cannot. At 347,274 vs 10,558 gas (96%
-saved) it is the widest ratio of the nine.
+saved) it is the widest ratio of the ten.
 
 ## GCD, by remainder
 
@@ -219,3 +220,30 @@ is preserved, and mirroring distributes over XOR. At 182,304 vs
 10,776 gas (94% saved) the lesson pairs with Count the set bits:
 when the work is per-bit, look for the form that does every bit
 at once.
+
+## Count the leading zeros
+
+Input `abi.encode(uint256 x)`, output `abi.encode(clz(x))` — the
+zero bits above the highest set bit, so clz(1) is 255, any word
+with the top bit set answers 0, and clz(0) is 256 by convention.
+Vectors cover the convention case, the smallest inputs, a byte
+boundary pair (255 and 256, where the count steps 248 to 247),
+the half-word boundary, and the top-bit cases. Expected outputs
+come from a reference that measures the bit length from the
+bottom — independent of both solutions, never hand-typed.
+
+The naive solution scans down from the top bit, so its loop count
+is the answer itself: the smaller the input, the more it pays,
+and clz(1) costs 256 iterations to report 255. The golfed one
+binary-searches the word: eight halving questions — is the top
+half empty? the next quarter? — counting each empty block and
+shifting the survivors up, so the cost is the same eight
+comparisons whatever the input. The test suite fuzzes the search
+against the scan and the bit-length reference over the full
+domain, and against the defining properties: the count never
+exceeds 256, shifting a non-zero word up by its count puts the
+highest set bit at the very top, and every single-bit word 2^k
+counts exactly 255 − k. At 221,386 vs 12,629 gas (94% saved) the
+lesson is that searching a word beats scanning it — the same
+halving idea the square-root challenge's naive form loses with,
+here on the winning side.
