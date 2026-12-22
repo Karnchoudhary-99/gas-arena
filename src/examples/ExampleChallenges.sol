@@ -24,6 +24,7 @@ library ExampleChallenges {
     string internal constant PARITY_TITLE = "Parity, by folding";
     string internal constant POWER_OF_TWO_TITLE = "Power of two, one bit";
     string internal constant BYTE_SWAP_TITLE = "Byte swap, by halves";
+    string internal constant TRAILING_ZEROS_TITLE = "Trailing zeros, by halves";
 
     /// @dev Per-vector caps: generous for the naive solutions (the
     ///   64-element sum, the 256-iteration bit loop, the 370-step
@@ -33,7 +34,8 @@ library ExampleChallenges {
     ///   bit-reversal loop, the 256-step leading-zero scan, the 78-digit first pass of
     ///   the digital-root sum, the 256-iteration parity bit
     ///   loop, the 256-iteration power-of-two bit count, the
-    ///   32-step byte-swap placement loop), tight
+    ///   32-step byte-swap placement loop, the 256-step
+    ///   trailing-zero scan), tight
     ///   enough that an accidental quadratic still fails.
     uint256 internal constant SUM_GAS_CAP = 200_000;
     uint256 internal constant POPCOUNT_GAS_CAP = 100_000;
@@ -49,6 +51,7 @@ library ExampleChallenges {
     uint256 internal constant PARITY_GAS_CAP = 100_000;
     uint256 internal constant POWER_OF_TWO_GAS_CAP = 100_000;
     uint256 internal constant BYTE_SWAP_GAS_CAP = 100_000;
+    uint256 internal constant TRAILING_ZEROS_GAS_CAP = 100_000;
 
     /// @notice SumArray vectors: a small array, a 64-element array
     ///   (where the calldata walk pulls away), and the empty array
@@ -527,6 +530,47 @@ library ExampleChallenges {
         for (uint256 i = 0; i < 32; ++i) {
             result = (result << 8) | (x & 0xff);
             x >>= 8;
+        }
+    }
+
+    /// @notice Trailing-zeros vectors: the convention a reader
+    ///   must be told (0 counts 256), the free answers (1 and
+    ///   the full word are odd, so 0), powers of two at several
+    ///   heights up to 2^255 (the scan's worst case), a byte
+    ///   parked at the top of the word, and irregular words
+    ///   whose counts come from the reference below, never
+    ///   hand-typed.
+    function trailingZerosVectors() internal pure returns (bytes[] memory inputs, bytes32[] memory expected) {
+        uint256[8] memory values = [
+            uint256(0),
+            uint256(1),
+            type(uint256).max,
+            uint256(1) << 255,
+            uint256(0xff) << 248,
+            uint256(3) << 100,
+            uint256(0xdeadbeef) << 40,
+            0x0123456789abcdeffedcba98765432100123456789abcdeffedcba9876543200
+        ];
+        inputs = new bytes[](values.length);
+        expected = new bytes32[](values.length);
+        for (uint256 i = 0; i < values.length; ++i) {
+            inputs[i] = abi.encode(values[i]);
+            expected[i] = _hash(referenceTrailingZeros(values[i]));
+        }
+    }
+
+    /// @notice The definition itself, used to derive expected
+    ///   outputs: divide the word by two while it stays even
+    ///   and count the divisions, so the count is exactly how
+    ///   many factors of two the word carries. Neither bundled
+    ///   solution divides — the naive one scans bits upward,
+    ///   the golfed one tests whole blocks for emptiness — so
+    ///   a shared bug cannot make a wrong answer look expected.
+    function referenceTrailingZeros(uint256 x) internal pure returns (uint256 count) {
+        if (x == 0) return 256;
+        while (x % 2 == 0) {
+            x /= 2;
+            ++count;
         }
     }
 
