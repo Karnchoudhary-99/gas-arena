@@ -13,6 +13,7 @@ import {TriangularOptimized} from "../src/examples/Triangular.sol";
 import {GcdOptimized} from "../src/examples/Gcd.sol";
 import {ReverseBitsOptimized} from "../src/examples/ReverseBits.sol";
 import {LeadingZerosOptimized} from "../src/examples/LeadingZeros.sol";
+import {DigitalRootOptimized} from "../src/examples/DigitalRoot.sol";
 import {Deploy} from "../script/Deploy.s.sol";
 
 contract DeployTest is Test {
@@ -25,9 +26,9 @@ contract DeployTest is Test {
     function test_seededDeployCreatesPlayableSeason() public {
         (Arena arena, uint256[] memory ids) = deployer.deploy(true, 7, 14);
         assertEq(arena.seasonCount(), 1);
-        assertEq(arena.challengeCount(), 10);
+        assertEq(arena.challengeCount(), 11);
         (,, uint256 endsAt, uint256 challenges,) = arena.getSeason(ids[0]);
-        assertEq(challenges, 10);
+        assertEq(challenges, 11);
         assertEq(endsAt, block.timestamp + 14 days);
 
         assertEq(_title(arena, ids[1]), "Sum the array");
@@ -40,6 +41,7 @@ contract DeployTest is Test {
         assertEq(_title(arena, ids[8]), "GCD, by remainder");
         assertEq(_title(arena, ids[9]), "Reverse the bits");
         assertEq(_title(arena, ids[10]), "Count the leading zeros");
+        assertEq(_title(arena, ids[11]), "Digital root, by nines");
 
         // Seeded challenges are free entry, no prize pool.
         (uint256 entryFee, uint256 pool,,) = arena.getPrizeInfo(ids[1]);
@@ -48,7 +50,7 @@ contract DeployTest is Test {
     }
 
     /// @notice Seeded challenges are tagged for topic discovery from
-    ///   block one. Split from the season test above: ten titles
+    ///   block one. Split from the season test above: eleven titles
     ///   plus the tag assertions overflowed the compiler stack in
     ///   one frame.
     function test_seededChallengesAreTagged() public {
@@ -72,10 +74,12 @@ contract DeployTest is Test {
         assertTrue(arena.hasTag(ids[9], "algorithms"));
         assertTrue(arena.hasTag(ids[10], "bit-tricks"));
         assertTrue(arena.hasTag(ids[10], "algorithms"));
+        assertTrue(arena.hasTag(ids[11], "arithmetic"));
+        assertTrue(arena.hasTag(ids[11], "algorithms"));
         assertEq(
             arena.tagChallengeCount("arithmetic"),
-            6,
-            "PopCount, Fibonacci, Square root, Power, Triangular and GCD share the arithmetic feed"
+            7,
+            "PopCount, Fibonacci, Square root, Power, Triangular, GCD and DigitalRoot share the arithmetic feed"
         );
         assertEq(arena.tagChallengeCount("arrays"), 2, "SumArray and SortEight share the arrays feed");
         assertEq(
@@ -89,7 +93,7 @@ contract DeployTest is Test {
     /// @notice Every seeded challenge accepts its golfed solution
     ///   immediately — a fresh deployment is playable, not just
     ///   well-labelled. Split from the season test above because
-    ///   holding every id plus ten submissions in one frame
+    ///   holding every id plus eleven submissions in one frame
     ///   overflowed the compiler stack.
     function test_seededChallengesAreImmediatelyPlayable() public {
         (Arena arena, uint256[] memory ids) = deployer.deploy(true, 7, 14);
@@ -114,13 +118,15 @@ contract DeployTest is Test {
         assertGt(arena.submit(ids[9], address(new ReverseBitsOptimized())), 0);
         vm.prank(player);
         assertGt(arena.submit(ids[10], address(new LeadingZerosOptimized())), 0);
+        vm.prank(player);
+        assertGt(arena.submit(ids[11], address(new DigitalRootOptimized())), 0);
     }
 
     function test_unseededDeployIsBareArena() public {
         (Arena arena, uint256[] memory ids) = deployer.deploy(false, 7, 14);
         assertEq(arena.seasonCount(), 0);
         assertEq(arena.challengeCount(), 0);
-        assertEq(ids.length, 11);
+        assertEq(ids.length, 12);
         for (uint256 i = 0; i < ids.length; ++i) {
             assertEq(ids[i], type(uint256).max);
         }
