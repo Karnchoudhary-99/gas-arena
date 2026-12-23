@@ -22,6 +22,7 @@ prints one line per disagreement and exits 1.
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -167,8 +168,69 @@ def catalog_errors(root: Path) -> list[str]:
     return errors
 
 
+# --- verify-contract library list ----------------------------------
+#
+# docs/deploy.md tells a deployer which --libraries flags Arena's
+# verification needs. That list went stale twice (three libraries
+# missing, one listed that Arena does not link), so it is now
+# checked against the compiled artifact's linkReferences — the
+# placeholders actually present in Arena's bytecode.
+
+VERIFY_LIBRARY_RE = re.compile(
+    r"--libraries\s+src/libraries/(\w+)\.sol:(\w+):\$\w+"
+)
+
+
+def artifact_link_libraries(artifact: dict) -> set[str]:
+    """Library names a compiled artifact carries placeholders for."""
+    references = artifact.get("deployedBytecode", {}).get("linkReferences", {})
+    return {name for per_file in references.values() for name in per_file}
+
+
+def documented_verify_libraries(deploy_text: str) -> set[str]:
+    """Library names in the deploy guide's verify-contract command.
+
+    Only the Arena command counts: it is the first verify-contract
+    block, and the per-library prose after it names libraries in
+    sentences, not in --libraries flags.
+    """
+    names = set()
+    for file_stem, contract in VERIFY_LIBRARY_RE.findall(deploy_text):
+        if file_stem != contract:
+            names.add(f"{file_stem}:{contract} (file/contract mismatch)")
+        else:
+            names.add(contract)
+    return names
+
+
+def library_errors(root: Path) -> list[str]:
+    artifact_path = root / "out" / "Arena.sol" / "Arena.json"
+    if not artifact_path.exists():
+        return [
+            "out/Arena.sol/Arena.json missing: run `forge build` "
+            "before check-docs so the library list can be verified"
+        ]
+    artifact = json.loads(artifact_path.read_text(encoding="utf-8"))
+    linked = artifact_link_libraries(artifact)
+    documented = documented_verify_libraries(
+        (root / "docs" / "deploy.md").read_text(encoding="utf-8")
+    )
+    errors = []
+    for name in sorted(linked - documented):
+        errors.append(
+            f"docs/deploy.md: Arena links {name} but the "
+            "verify-contract command omits it"
+        )
+    for name in sorted(documented - linked):
+        errors.append(
+            f"docs/deploy.md: verify-contract lists {name} but "
+            "Arena's bytecode has no placeholder for it"
+        )
+    return errors
+
+
 def main() -> int:
-    errors = broken_links(ROOT) + stub_markers(ROOT) + catalog_errors(ROOT)
+    errors = broken_links(ROOT) + stub_markers(ROOT) + catalog_errors(ROOT) + library_errors(ROOT)
     for error in errors:
         print(f"check-docs: {error}")
     if errors:
