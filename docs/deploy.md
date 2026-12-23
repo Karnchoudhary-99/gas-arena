@@ -42,7 +42,7 @@ chain state matches what it claimed:
 
 ```bash
 ARENA=<printed address>
-cast call $ARENA "challengeCount()(uint256)" --rpc-url http://127.0.0.1:8545   # 10
+cast call $ARENA "challengeCount()(uint256)" --rpc-url http://127.0.0.1:8545   # 15
 cast call $ARENA "seasonCount()(uint256)"    --rpc-url http://127.0.0.1:8545   # 1
 cast call $ARENA "getChallenge(uint256)(address,string,uint256,uint256,uint256,address,uint256,uint256)" 1 \
   --rpc-url http://127.0.0.1:8545   # "Count the set bits", 6 vectors
