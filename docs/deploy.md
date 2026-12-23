@@ -42,7 +42,7 @@ chain state matches what it claimed:
 
 ```bash
 ARENA=<printed address>
-cast call $ARENA "challengeCount()(uint256)" --rpc-url http://127.0.0.1:8545   # 10
+cast call $ARENA "challengeCount()(uint256)" --rpc-url http://127.0.0.1:8545   # 15
 cast call $ARENA "seasonCount()(uint256)"    --rpc-url http://127.0.0.1:8545   # 1
 cast call $ARENA "getChallenge(uint256)(address,string,uint256,uint256,uint256,address,uint256,uint256)" 1 \
   --rpc-url http://127.0.0.1:8545   # "Count the set bits", 6 vectors
@@ -89,27 +89,38 @@ Verify the source so players can read what scores them. Arena's
 bytecode contains library link placeholders filled with the deployed
 library addresses, so verification needs those addresses: read them
 from `broadcast/Deploy.s.sol/<chain-id>/run-latest.json` (one CREATE2
-entry per library) and pass each with `--libraries`:
+entry per library) and pass each library Arena actually links
+against with `--libraries`. That is eleven of the twelve deployed
+libraries: `VectorMeasure` is reached through `Scoring`, so Arena's
+own bytecode carries no link placeholder for it:
 
 ```bash
 forge verify-contract $ARENA src/Arena.sol:Arena \
   --rpc-url $RPC_URL --etherscan-api-key $ETHERSCAN_API_KEY \
   --libraries src/libraries/BytecodeGate.sol:BytecodeGate:$BYTECODE_GATE \
-  --libraries src/libraries/VectorMeasure.sol:VectorMeasure:$VECTOR_MEASURE \
   --libraries src/libraries/Practice.sol:Practice:$PRACTICE \
   --libraries src/libraries/Ranking.sol:Ranking:$RANKING \
   --libraries src/libraries/SeasonStandings.sol:SeasonStandings:$SEASON_STANDINGS \
   --libraries src/libraries/Discovery.sol:Discovery:$DISCOVERY \
   --libraries src/libraries/Settlement.sol:Settlement:$SETTLEMENT \
   --libraries src/libraries/HiddenRound.sol:HiddenRound:$HIDDEN_ROUND \
-  --libraries src/libraries/Tags.sol:Tags:$TAGS
+  --libraries src/libraries/Tags.sol:Tags:$TAGS \
+  --libraries src/libraries/Scoring.sol:Scoring:$SCORING \
+  --libraries src/libraries/Creation.sol:Creation:$CREATION \
+  --libraries src/libraries/Cards.sol:Cards:$CARDS
 ```
 
 Verify each library the same way (`forge verify-contract
-$RANKING src/libraries/Ranking.sol:Ranking ...`, noting Practice,
-Discovery, Settlement and HiddenRound themselves link against other
-libraries in the set, so they take `--libraries` flags too; Tags
-links against none).
+$RANKING src/libraries/Ranking.sol:Ranking ...`). Five libraries
+themselves carry link placeholders and take `--libraries` flags of
+their own: Practice links BytecodeGate; Discovery and Cards link
+Ranking; Settlement links Ranking and SeasonStandings; Scoring
+links BytecodeGate, SeasonStandings and VectorMeasure. The other
+seven — BytecodeGate, VectorMeasure, Ranking, SeasonStandings,
+HiddenRound, Tags and Creation — link against none. (These lists
+are the `linkReferences` in the compiled artifacts under `out/`,
+not the import lists: an imported library whose functions are all
+internal is inlined and needs no address.)
 
 Compiler settings are pinned in `foundry.toml` (solc 0.8.39,
 optimizer 200 runs), so verification needs no extra flags and gas
@@ -121,7 +132,10 @@ scores stay reproducible across machines.
   use only; do not seed a mainnet prize pool on the strength of the
   test suite alone.
 - The deployer key becomes the seeded season/challenge creator.
-  Use a dedicated key, never a key holding real funds.
+  Use a dedicated key, never a key holding real funds. The anvil
+  account-0 key in the local walkthrough above (and in
+  `make deploy-local`) is public and well-known by design; it is
+  safe only because a local anvil chain is worthless.
 - The arena holds prize ETH between finalization and claims.
   `finalize`/`claimPrize` are pull-based by design (see
   [prizes.md](prizes.md)); there is no admin withdrawal, by design.
