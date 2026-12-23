@@ -8,7 +8,9 @@ it with `staticcall`, measures the exact gas each call burns, and
 records your total. Lower is better; the leaderboard is the contract
 state itself, so nobody has to trust a scoreboard server.
 
-> **Status:** in progress (started 2026-12-18). Solidity + Foundry.
+> **Status:** complete (2026-12-18 to 2026-12-23). Solidity + Foundry.
+> 264 tests (unit, fuzz and stateful invariants) green in CI; the
+> Arena contract is 24,440 B, inside the 24,576 B EIP-170 limit.
 
 ## Roadmap
 
