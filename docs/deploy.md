@@ -89,20 +89,25 @@ Verify the source so players can read what scores them. Arena's
 bytecode contains library link placeholders filled with the deployed
 library addresses, so verification needs those addresses: read them
 from `broadcast/Deploy.s.sol/<chain-id>/run-latest.json` (one CREATE2
-entry per library) and pass each with `--libraries`:
+entry per library) and pass each library Arena actually links
+against with `--libraries`. That is eleven of the twelve deployed
+libraries: `VectorMeasure` is reached through `Scoring`, so Arena's
+own bytecode carries no link placeholder for it:
 
 ```bash
 forge verify-contract $ARENA src/Arena.sol:Arena \
   --rpc-url $RPC_URL --etherscan-api-key $ETHERSCAN_API_KEY \
   --libraries src/libraries/BytecodeGate.sol:BytecodeGate:$BYTECODE_GATE \
-  --libraries src/libraries/VectorMeasure.sol:VectorMeasure:$VECTOR_MEASURE \
   --libraries src/libraries/Practice.sol:Practice:$PRACTICE \
   --libraries src/libraries/Ranking.sol:Ranking:$RANKING \
   --libraries src/libraries/SeasonStandings.sol:SeasonStandings:$SEASON_STANDINGS \
   --libraries src/libraries/Discovery.sol:Discovery:$DISCOVERY \
   --libraries src/libraries/Settlement.sol:Settlement:$SETTLEMENT \
   --libraries src/libraries/HiddenRound.sol:HiddenRound:$HIDDEN_ROUND \
-  --libraries src/libraries/Tags.sol:Tags:$TAGS
+  --libraries src/libraries/Tags.sol:Tags:$TAGS \
+  --libraries src/libraries/Scoring.sol:Scoring:$SCORING \
+  --libraries src/libraries/Creation.sol:Creation:$CREATION \
+  --libraries src/libraries/Cards.sol:Cards:$CARDS
 ```
 
 Verify each library the same way (`forge verify-contract
