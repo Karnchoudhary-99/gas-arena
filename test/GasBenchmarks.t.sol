@@ -161,7 +161,7 @@ contract GasBenchmarksTest is Test {
         assertLt(used, 300_000);
     }
 
-    /// @notice The ten bundled examples, scored exactly as the
+    /// @notice The fifteen bundled examples, scored exactly as the
     ///   demo scores them. Ratios are asserted, not exact scores,
     ///   so a compiler bump that shifts every score a little does
     ///   not break the suite; the snapshot catches the drift.
@@ -192,7 +192,7 @@ contract GasBenchmarksTest is Test {
         uint256 sqrtGolf = _scoreSqrt(address(new SqrtOptimized()));
         console.log("Square root naive/golf", sqrtNaive, sqrtGolf);
         // 128 binary-search steps per vector against Newton's
-        // handful: the naive total is the largest of the twelve.
+        // handful: the naive total is the largest of the fifteen.
         assertLt(sqrtGolf * 10, sqrtNaive);
 
         uint256 powerNaive = _scorePower(address(new PowerNaive()));
@@ -207,7 +207,7 @@ contract GasBenchmarksTest is Test {
         console.log("Triangular naive/golf", triangularNaive, triangularGolf);
         // One addition per term (up to 1_000) against one
         // multiplication per vector: the widest ratio of the
-        // twelve, because the loop's cost is the input itself.
+        // fifteen, because the loop's cost is the input itself.
         assertLt(triangularGolf * 20, triangularNaive);
 
         uint256 gcdNaive = _scoreGcd(address(new GcdNaive()));
