@@ -111,10 +111,16 @@ forge verify-contract $ARENA src/Arena.sol:Arena \
 ```
 
 Verify each library the same way (`forge verify-contract
-$RANKING src/libraries/Ranking.sol:Ranking ...`, noting Practice,
-Discovery, Settlement and HiddenRound themselves link against other
-libraries in the set, so they take `--libraries` flags too; Tags
-links against none).
+$RANKING src/libraries/Ranking.sol:Ranking ...`). Five libraries
+themselves carry link placeholders and take `--libraries` flags of
+their own: Practice links BytecodeGate; Discovery and Cards link
+Ranking; Settlement links Ranking and SeasonStandings; Scoring
+links BytecodeGate, SeasonStandings and VectorMeasure. The other
+seven — BytecodeGate, VectorMeasure, Ranking, SeasonStandings,
+HiddenRound, Tags and Creation — link against none. (These lists
+are the `linkReferences` in the compiled artifacts under `out/`,
+not the import lists: an imported library whose functions are all
+internal is inlined and needs no address.)
 
 Compiler settings are pinned in `foundry.toml` (solc 0.8.39,
 optimizer 200 runs), so verification needs no extra flags and gas
