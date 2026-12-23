@@ -5,3 +5,6 @@ broadcast/
 
 # Local environment
 .env
+
+# Python (tools/check_docs.py)
+__pycache__/
