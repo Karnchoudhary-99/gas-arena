@@ -68,8 +68,107 @@ def stub_markers(root: Path) -> list[str]:
     return errors
 
 
+# --- example catalog agreement -------------------------------------
+#
+# docs/examples.md is the catalog of record: one table row per
+# seeded challenge. Every other surface that states a count or a
+# saving must match it, so adding a sixteenth example without
+# updating the deploy walkthrough or the README fails here instead
+# of misleading the next reader.
+
+EXAMPLE_ROW_RE = re.compile(
+    r"^\|\s*(?P<title>[^|]+?)\s*\|\s*(?P<vectors>\d+)\s*\|"
+    r"\s*(?P<naive>[\d,]+)\s*\|\s*(?P<golfed>[\d,]+)\s*\|"
+    r"\s*(?P<saved>\d+)%\s*\|",
+    re.MULTILINE,
+)
+WORD_NUMBERS = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+    "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,
+    "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18,
+    "nineteen": 19, "twenty": 20,
+}
+
+
+def example_rows(catalog_text: str) -> list[dict]:
+    """Rows of the score table in docs/examples.md, in seed order."""
+    rows = []
+    for match in EXAMPLE_ROW_RE.finditer(catalog_text):
+        rows.append(
+            {
+                "title": match.group("title"),
+                "vectors": int(match.group("vectors")),
+                "naive": int(match.group("naive").replace(",", "")),
+                "golfed": int(match.group("golfed").replace(",", "")),
+                "saved": int(match.group("saved")),
+            }
+        )
+    return rows
+
+
+def saved_percent(naive: int, golfed: int) -> int:
+    """Whole-percent saving, floored the way the tables print it:
+    166,012 -> 7,470 is 95.5% and the catalog says 95%, never
+    rounding a saving up past what was measured."""
+    return int(100 * (naive - golfed) / naive)
+
+
+def catalog_errors(root: Path) -> list[str]:
+    errors = []
+    rows = example_rows((root / "docs" / "examples.md").read_text(encoding="utf-8"))
+    if not rows:
+        return ["docs/examples.md: no example rows parsed"]
+    for row in rows:
+        actual = saved_percent(row["naive"], row["golfed"])
+        if actual != row["saved"]:
+            errors.append(
+                f"docs/examples.md: {row['title']!r} claims {row['saved']}% "
+                f"saved but {row['naive']} -> {row['golfed']} is {actual}%"
+            )
+        if row["golfed"] >= row["naive"]:
+            errors.append(
+                f"docs/examples.md: {row['title']!r} golfed score does not "
+                "beat the naive score"
+            )
+
+    count = len(rows)
+    deploy = (root / "docs" / "deploy.md").read_text(encoding="utf-8")
+    claim = re.search(r'challengeCount\(\)\(uint256\)".*#\s*(\d+)', deploy)
+    if claim is None:
+        errors.append("docs/deploy.md: challengeCount expectation not found")
+    elif int(claim.group(1)) != count:
+        errors.append(
+            f"docs/deploy.md: walkthrough expects challengeCount "
+            f"{claim.group(1)} but the catalog seeds {count}"
+        )
+
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    demo = re.search(
+        r"ExamplesDemo\.s\.sol\s+#\s*(\w+) seeded challenges: "
+        r"(\d+)% to (\d+)% saved",
+        readme,
+    )
+    if demo is None:
+        errors.append("README.md: ExamplesDemo count/saving line not found")
+    else:
+        word, low, high = demo.group(1), int(demo.group(2)), int(demo.group(3))
+        if WORD_NUMBERS.get(word) != count:
+            errors.append(
+                f"README.md: demo line says {word!r} seeded challenges "
+                f"but the catalog seeds {count}"
+            )
+        savings = [row["saved"] for row in rows]
+        if (low, high) != (min(savings), max(savings)):
+            errors.append(
+                f"README.md: demo line claims {low}% to {high}% saved but "
+                f"the catalog spans {min(savings)}% to {max(savings)}%"
+            )
+    return errors
+
+
 def main() -> int:
-    errors = broken_links(ROOT) + stub_markers(ROOT)
+    errors = broken_links(ROOT) + stub_markers(ROOT) + catalog_errors(ROOT)
     for error in errors:
         print(f"check-docs: {error}")
     if errors:
