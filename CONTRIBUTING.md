@@ -45,6 +45,11 @@ that is its own reviewed change with a regenerated gas snapshot.
 3. Fuzz the golfed solution against the naive one and the
    reference; assert the golfed score beats the naive score in
    the arena itself.
-4. Seed it in `script/Deploy.s.sol`, show it in
-   `script/ExamplesDemo.s.sol`, and add its scores to
-   docs/benchmarks.md.
+4. Seed it in `script/Deploy.s.sol` (with its two topic tags),
+   show it in `script/ExamplesDemo.s.sol`, and update every
+   surface that counts the examples: the catalog and score table
+   in docs/examples.md, the scores in docs/benchmarks.md, the
+   seeded list in docs/deploy.md, the README roadmap and demo
+   line, and the deploy/benchmark test counts. Counts that lag
+   the seed set are the drift `make check-docs` exists to catch;
+   run it (after `forge build`) before pushing.
