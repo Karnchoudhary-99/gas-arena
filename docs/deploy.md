@@ -132,7 +132,10 @@ scores stay reproducible across machines.
   use only; do not seed a mainnet prize pool on the strength of the
   test suite alone.
 - The deployer key becomes the seeded season/challenge creator.
-  Use a dedicated key, never a key holding real funds.
+  Use a dedicated key, never a key holding real funds. The anvil
+  account-0 key in the local walkthrough above (and in
+  `make deploy-local`) is public and well-known by design; it is
+  safe only because a local anvil chain is worthless.
 - The arena holds prize ETH between finalization and claims.
   `finalize`/`claimPrize` are pull-based by design (see
   [prizes.md](prizes.md)); there is no admin withdrawal, by design.
